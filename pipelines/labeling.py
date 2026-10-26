@@ -1,4 +1,4 @@
-"""Labeling workflow: stage -> (annotate in CVAT / Label Studio) -> import -> approve -> export.
+"""Labeling workflow: stage -> (annotate in CVAT / Label Studio) -> import -> approve.
 
     python pipelines/labeling.py stage                       # photos named by image_id, ready to upload
     python pipelines/labeling.py mark --from-csv data/manifests/pilot.csv --status accepted --reason pilot
@@ -7,7 +7,6 @@
     python pipelines/labeling.py validate
     python pipelines/labeling.py approve --from-csv data/manifests/pilot.csv --reviewer NAME
     python pipelines/labeling.py status
-    python pipelines/labeling.py export --version v001
 """
 
 from __future__ import annotations
@@ -24,7 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from tower_inspection.labeling.export_yolo import ExportError, export_version  # noqa: E402
 from tower_inspection.labeling.importers import parse_cvat_xml, parse_label_studio  # noqa: E402
 from tower_inspection.labeling.inventory import IMAGE_COLUMNS, load_csv, write_csv  # noqa: E402
 from tower_inspection.labeling.master import (  # noqa: E402
@@ -195,19 +193,6 @@ def cmd_status(args) -> None:
         print(f"{t:<6}" + "".join(f"{table[t][c]:>13}" for c in cols))
 
 
-def cmd_export(args) -> None:
-    try:
-        qa = export_version(ROOT, args.version, RAW, MANIFESTS, MASTER, SPLITS_CSV, CLASSES, ARTIFACTS)
-    except ExportError as e:
-        sys.exit(f"EXPORT FAILED: {e}")
-    print(f"Exported {args.version} -> {ARTIFACTS / args.version}")
-    print("  images per split :", qa["images_per_split"])
-    print("  objects per split:", qa["objects_per_split"])
-    print("  skipped          :", qa["skipped_by_reason"])
-    for w in qa["warnings"]:
-        print("  warning:", w)
-
-
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -243,10 +228,6 @@ def main() -> None:
 
     st = sub.add_parser("status", help="review progress per tower")
     st.set_defaults(fn=cmd_status)
-
-    e = sub.add_parser("export", help="export a versioned YOLO dataset")
-    e.add_argument("--version", required=True, help="e.g. v001")
-    e.set_defaults(fn=cmd_export)
 
     args = p.parse_args()
     args.fn(args)
