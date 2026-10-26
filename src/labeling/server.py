@@ -1,7 +1,8 @@
 """Local manual bounding-box editor. Run: python src/labeling/server.py."""
 import argparse
 from copy import deepcopy
-import fcntl
+from contextlib import contextmanager
+import errno
 import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
@@ -13,14 +14,53 @@ import secrets
 from pathlib import Path, PurePosixPath
 import shutil
 import tempfile
+import time
 from datetime import datetime
 from urllib.parse import urlparse, parse_qs
 
 from PIL import Image
 
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
+
 ROOT = Path(__file__).resolve().parents[2]
 REVIEWERS = ("Cata", "Patru", "Mathi")
 STATUSES = {"pending", "needs_review", "reviewed"}
+
+
+@contextmanager
+def file_lock(path):
+    """Lock a file across processes on Windows, macOS, and Linux."""
+    with path.open("a+b") as lock:
+        if os.name == "nt":
+            # Windows byte-range locks require the requested byte to exist.
+            lock.seek(0, os.SEEK_END)
+            if lock.tell() == 0:
+                lock.write(b"\0")
+                lock.flush()
+
+            while True:
+                lock.seek(0)
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError as error:
+                    if error.errno not in (errno.EACCES, errno.EDEADLK):
+                        raise
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def version(record):
@@ -40,8 +80,7 @@ class Store:
 
     def load_batches(self):
         """Create a single random partition and reuse it across restarts."""
-        with self.batches_path.with_suffix(".json.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with file_lock(self.batches_path.with_suffix(".json.lock")):
             keys = sorted((r["tower_id"], r["file_name"]) for r in self.read())
             if not self.batches_path.exists():
                 seed = secrets.randbits(64)
@@ -96,8 +135,7 @@ class Store:
 
     def save(self, payload):
         # A separate lock survives atomic replacement of the metadata file.
-        with self.metadata.with_suffix(".jsonl.lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
+        with file_lock(self.metadata.with_suffix(".jsonl.lock")):
             rows = self.read()
             index = payload["index"]
             if type(index) is not int or not 0 <= index < len(rows):
