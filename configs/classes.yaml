@@ -1,3 +1,0 @@
-# Detector classes. Tower ids and physical defect ids are metadata, not classes.
-classes:
-  0: coating_loss
