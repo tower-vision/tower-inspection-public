@@ -1,0 +1,78 @@
+"""Persistence and validation checks using an isolated dataset."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from PIL import Image
+from server import Store, ConflictError, version, REVIEWERS
+
+
+class StoreTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        Image.new('RGB', (100, 80)).save(self.root / 'image.png')
+        self.record = dict(tower_id='T01', file_name='image.png', width=100, height=80,
+                           objects=dict(bbox=[], categories=[]), status='pending', custom='preserved')
+        self.other = dict(self.record, file_name='other.png')
+        self.path = self.root / 'metadata.jsonl'
+        self.path.write_text('\n'.join(json.dumps(r) for r in [self.record, self.other])+'\n')
+        self.original = self.path.read_bytes()
+        self.store = Store(self.path, self.root)
+        self.payload = dict(index=0, version=version(self.record), reviewer=self.store.assigned_reviewer(self.record), status='reviewed',
+                            note='', objects=dict(bbox=[[1, 2, 10, 20], [50, 50, 50, 30]], categories=[0, 1]))
+
+    def test_save_preserves_other_fields_records_and_backup(self):
+        result = self.store.save(self.payload)
+        rows = self.store.read()
+        self.assertEqual(rows[0]['reviewer'], self.payload['reviewer'])
+        self.assertEqual(rows[0]['objects'], self.payload['objects'])
+        self.assertEqual(rows[0]['custom'], 'preserved')
+        self.assertEqual(rows[1], self.other)
+        self.assertEqual(result['version'], version(rows[0]))
+        backups = list((self.root / 'manual_labeling_backups').glob('*.jsonl'))
+        self.assertEqual(backups[0].read_bytes(), self.original)
+
+    def test_conflicting_session_cannot_overwrite(self):
+        self.store.save(self.payload)
+        with self.assertRaises(ConflictError):
+            self.store.save(self.payload)
+
+    def test_invalid_annotations_do_not_change_file(self):
+        cases = [dict(reviewer='Otra persona'), dict(reviewer=next(r for r in REVIEWERS if r != self.payload['reviewer'])), dict(reviewer=' '), dict(status='invalid'), dict(status='needs_review'),
+                 dict(objects=dict(bbox=[[90, 0, 20, 10]], categories=[0])),
+                 dict(objects=dict(bbox=[[0, 0, 1, 1]], categories=[])),
+                 dict(objects=dict(bbox=[[0, 0, 1, 1]], categories=[True])),
+                 dict(objects=dict(bbox=[[0, 0, float('nan'), 1]], categories=[0])),
+                 dict(objects=dict(bbox=[[0, 0, 1, 1]]*2, categories=[0, 1]))]
+        for change in cases:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.store.save({**self.payload, **change})
+            self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_negative_image_and_note(self):
+        self.payload.update(objects=dict(bbox=[], categories=[]), status='needs_review', note='Zona borrosa')
+        self.store.save(self.payload)
+        self.assertEqual(self.store.read()[0]['note'], 'Zona borrosa')
+
+    def test_partition_is_complete_balanced_and_persistent(self):
+        records = [dict(self.record, file_name=f'image-{i}.png') for i in range(672)]
+        path = self.root / 'full.jsonl'
+        path.write_text(''.join(json.dumps(r)+'\n' for r in records))
+        store = Store(path, self.root)
+        self.assertEqual(len(store.assignments), 672)
+        self.assertEqual({name: list(store.assignments.values()).count(name) for name in REVIEWERS},
+                         {name: 224 for name in REVIEWERS})
+        before = store.batches_path.read_bytes()
+        self.assertEqual(Store(path, self.root).assignments, store.assignments)
+        self.assertEqual(store.batches_path.read_bytes(), before)
+        self.assertEqual(set(store.assignments), {(r['tower_id'], r['file_name']) for r in records})
+
+    def test_image_paths_cannot_escape_root(self):
+        with self.assertRaises(ValueError):
+            self.store.image_path(dict(file_name='../outside.png'))
+
+
+if __name__ == '__main__':
+    unittest.main()

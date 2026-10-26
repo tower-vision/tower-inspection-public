@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Revisión de imágenes · Torres</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#e4edf3;font:14px system-ui}header{padding:16px 22px;background:#182631;display:flex;gap:24px;align-items:center;border-bottom:1px solid #354957}h1{font-size:19px;margin:0}input,select,button,textarea{font:inherit;padding:8px;border:1px solid #4b6373;border-radius:5px;background:#223643;color:#fff}button{cursor:pointer}button:hover{background:#36596c}button:disabled{opacity:.4;cursor:default}main{display:grid;grid-template-columns:300px 1fr;height:calc(100vh - 76px)}aside{overflow:auto;padding:18px;border-right:1px solid #354957}label{display:block;margin:12px 0 5px}aside select,aside textarea{width:100%}textarea{min-height:65px}.row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}.row button{flex:1}#workspace{min-width:0;min-height:0;display:flex;flex-direction:column}#toolbar{padding:12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}#viewport{min-height:0;overflow:auto;flex:1;background:#080d12;padding:16px}svg{display:block;background:#1c2b35;touch-action:none;user-select:none;cursor:crosshair}#message{margin-left:auto;max-width:500px;color:#a8d8bf}#filename{overflow-wrap:anywhere;margin:12px 0;font-size:12px;color:#a9bfce}#boxes{display:grid;gap:8px;margin-top:14px}.box{padding:10px;border:1px solid #425965;border-radius:6px}.box.active{border-color:#fff;background:#253e4c}.box .row{margin-top:6px}.box select{flex:1;width:100px}.box button{flex:0}.hint{color:#a8bdca;font-size:12px;line-height:1.6}.danger{color:#ffb6a5}#reviewer{width:180px}#progress{color:#adbfcc}#zoom{width:130px}@media(max-width:800px){main{grid-template-columns:240px 1fr}header{flex-wrap:wrap}}
+</style>
+<header><h1>Etiquetado de torres</h1><div class="row"><label for="reviewer" style="margin:0">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div><span id="progress"></span></header>
+<main>
+<aside>
+<div class="row"><button id="prev">← Anterior</button><button id="next">Siguiente →</button></div>
+<label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
+<label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option></select>
+<label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
+<label for="classId">Clase para nuevas cajas</label><select id="classId"><option value="0">0 · coating_loss</option><option value="1">1 · rust</option></select>
+<p class="hint">Arrastrá sobre la imagen para dibujar una caja. Podés agregar tantas como necesites. Hacé clic en una caja o en su ficha para seleccionarla. Para ajustar una zona, eliminá su caja y volvé a dibujarla.</p>
+<label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
+<label for="note">Nota</label><textarea id="note" placeholder="Obligatoria si necesita revisión"></textarea>
+<button id="save" style="width:100%;margin-top:10px">Guardar ahora</button>
+<p class="hint">Las ediciones se guardan automáticamente al seleccionar tu reviewer. Marcar como revisada también permite guardar imágenes sin defectos. El estado de las imágenes nuevas sigue pendiente hasta que lo cambies.</p>
+<div id="boxes"></div>
+</aside>
+<section id="workspace"><div id="toolbar"><button id="undo" disabled title="Deshacer la última edición de cajas (Ctrl+Z / ⌘Z)">↶ Deshacer</button><button id="fit">Ajustar imagen</button><label for="zoom" style="margin:0">Zoom</label><input id="zoom" type="range" min="5" max="200" value="50"><span id="zoomText"></span><span id="message" role="status" aria-live="polite">Cargando…</span></div><div id="viewport"><svg id="canvas" xmlns="http://www.w3.org/2000/svg" aria-label="Imagen para dibujar cajas"></svg></div></section>
+</main>
+<script>
+if(location.protocol==='file:'){
+ document.body.replaceChildren();
+ const panel=document.createElement('section');
+ panel.style.cssText='max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7';
+ const title=document.createElement('h1');title.textContent='Abrí el visor desde el servidor local';
+ const explanation=document.createElement('p');explanation.textContent='Este archivo HTML necesita el servidor para cargar las imágenes, los lotes y guardar las etiquetas.';
+ const instruction=document.createElement('p');instruction.textContent='Desde la carpeta del proyecto, ejecutá:';
+ const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/server.py';command.style.cssText='padding:14px;background:#080d12;white-space:pre-wrap';
+ const link=document.createElement('a');link.href='http://127.0.0.1:8765';link.textContent='Abrir el etiquetador en http://127.0.0.1:8765';link.style.color='#23cfff';
+ panel.append(title,explanation,instruction,command,link);document.body.append(panel);
+}else{
+const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
+let rows=[], index=-1, record=null, selected=-1, dirty=false, revision=0, timer=null, saving=null, ready=false, start=null, draft=null, navigating=false;
+let undoHistory=[];
+const colors=['#23cfff','#ff793f'];
+let activeReviewer=localStorage.getItem('tower-reviewer')||'';
+if(!['Cata','Patru','Mathi'].includes(activeReviewer))activeReviewer='';
+$('reviewer').value=activeReviewer;
+$('reviewer').disabled=true;
+function message(text,error=false){$('message').textContent=text;$('message').style.color=error?'#ffb6a5':'#a8d8bf'}
+async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Error de conexión');return data}
+function updateUndo(){ $('undo').disabled=!ready||!record||undoHistory.length===0; }
+function rememberBoxes(){
+ undoHistory.push({objects:structuredClone(record.objects),selected});
+ if(undoHistory.length>100)undoHistory.shift();
+}
+function undoBoxes(){
+ if(!ready||!record||!undoHistory.length)return;
+ const previous=undoHistory.pop();record.objects=previous.objects;selected=previous.selected;
+ mark();draw();
+}
+$('undo').onclick=undoBoxes;
+document.addEventListener('keydown',e=>{
+ if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'&&!e.target.closest('input,textarea,select,[contenteditable="true"]')){
+  if(ready&&undoHistory.length){e.preventDefault();undoBoxes()}
+ }
+});
+function mark(){if(!record)return;dirty=true;revision++;message('Cambios sin guardar');clearTimeout(timer);timer=setTimeout(()=>flush().catch(e=>message(e.message,true)),700)}
+async function flush(){
+ clearTimeout(timer);if(saving)return saving;
+ saving=(async()=>{while(dirty){
+  if(!activeReviewer)throw Error('Seleccioná tu reviewer para guardar.');
+  const rev=revision, savedIndex=index;
+  const payload={index,version:rows[index].version,objects:structuredClone(record.objects),status:$('status').value,note:$('note').value,reviewer:activeReviewer};
+  message('Guardando…');
+  const result=await request('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+  rows[savedIndex]=result;if(rev===revision){dirty=false;record=structuredClone(result.record)}
+  message('Guardado en metadata.jsonl');progress();
+ }})();
+ try{await saving}finally{saving=null}
+}
+function progress(){const batch=rows.filter(x=>x.assigned_reviewer===activeReviewer);const reviewed=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${reviewed} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote';}
+function indices(){return rows.flatMap((x,i)=>x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
+function populate(){const matches=indices();$('images').replaceChildren();for(const i of matches){const option=document.createElement('option');option.value=i;option.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`;$('images').append(option)}$('images').value=index;$('prev').disabled=!matches.length||matches.indexOf(index)<=0;$('next').disabled=!matches.length||matches.indexOf(index)>=matches.length-1}
+async function go(next){
+ if(navigating)return; navigating=true;$('reviewer').disabled=true;
+ try{await flush();if(next<0||next>=rows.length||rows[next].assigned_reviewer!==activeReviewer)return;ready=false;index=next;record=structuredClone(rows[index].record);selected=-1;undoHistory=[];updateUndo();
+ $('filename').textContent=`${record.file_name} · ${record.width} × ${record.height} px · Lote: ${rows[index].assigned_reviewer} · Reviewer guardado: ${record.reviewer||'sin revisión'}`;
+ $('status').value=record.status;$('note').value=record.note||'';populate();draw();message('Cargando imagen…');
+ const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error('No se pudo cargar la imagen.'));img.src='/api/image?index='+index});
+ ready=true;fit();message('Arrastrá para agregar una caja');
+ }catch(e){message(e.message,true);$('images').value=index}finally{navigating=false;$('reviewer').disabled=false}
+}
+function svg(tag,attrs){const node=document.createElementNS(ns,tag);for(const [key,value] of Object.entries(attrs))node.setAttribute(key,value);return node}
+function draw(){
+ const canvas=$('canvas');if(!record)return;
+ const href='/api/image?index='+index;
+ const image=canvas.querySelector('image');
+ for(const child of [...canvas.children])if(child!==image)child.remove();
+ if(image&&image.getAttribute('href')!==href)image.remove();
+ canvas.setAttribute('viewBox',`0 0 ${record.width} ${record.height}`);
+ if(!canvas.querySelector('image'))canvas.prepend(svg('image',{href,width:record.width,height:record.height,'pointer-events':'none'}));
+ record.objects.bbox.forEach((b,i)=>{
+  const color=colors[record.objects.categories[i]];
+  const rect=svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:color,'fill-opacity':i===selected?.22:.07,stroke:i===selected?'white':color,'stroke-width':2,'vector-effect':'non-scaling-stroke','data-box':i});canvas.append(rect);
+  const text=svg('text',{x:b[0],y:b[1],fill:color,'font-size':Math.max(12,16/(Number($('zoom').value)/100)),'dominant-baseline':'hanging','pointer-events':'none',stroke:'#000','stroke-width':.7,'paint-order':'stroke'});text.textContent=`${i+1} · ${['coating_loss','rust'][record.objects.categories[i]]}`;canvas.append(text);
+ });
+ renderBoxes();updateUndo();
+}
+function renderBoxes(){
+ $('boxes').replaceChildren();record.objects.bbox.forEach((box,i)=>{
+  const card=document.createElement('div');card.className='box'+(selected===i?' active':'');
+  const title=document.createElement('div');title.textContent=`Caja ${i+1} · [${box.map(v=>Math.round(v)).join(', ')}]`;card.append(title);
+  const row=document.createElement('div');row.className='row';const select=document.createElement('select');select.setAttribute('aria-label',`Clase de caja ${i+1}`);
+  ['coating_loss','rust'].forEach((name,k)=>{const option=document.createElement('option');option.value=k;option.textContent=`${k} · ${name}`;select.append(option)});select.value=record.objects.categories[i];
+  select.onchange=()=>{rememberBoxes();record.objects.categories[i]=Number(select.value);selected=i;mark();draw()};
+  const del=document.createElement('button');del.textContent='×';del.title='Eliminar caja';del.onclick=e=>{e.stopPropagation();rememberBoxes();record.objects.bbox.splice(i,1);record.objects.categories.splice(i,1);selected=-1;mark();draw()};
+  row.append(select,del);card.append(row);card.onclick=e=>{if(e.target===select)return;selected=i;draw()};$('boxes').append(card);
+ });
+}
+function scale(){if(!record)return;const factor=Number($('zoom').value)/100;$('canvas').style.width=record.width*factor+'px';$('canvas').style.height=record.height*factor+'px';$('zoomText').textContent=$('zoom').value+'%';draw()}
+function fit(){if(!record)return;const view=$('viewport');$('zoom').value=Math.max(5,Math.min(100,Math.floor(100*Math.min((view.clientWidth-32)/record.width,(view.clientHeight-32)/record.height))));scale()}
+function point(e){const bounds=$('canvas').getBoundingClientRect();return [Math.max(0,Math.min(record.width,(e.clientX-bounds.left)*record.width/bounds.width)),Math.max(0,Math.min(record.height,(e.clientY-bounds.top)*record.height/bounds.height))]}
+$('canvas').onpointerdown=e=>{if(!ready||e.button!==0)return;e.preventDefault();start=point(e);start.box=e.target.getAttribute('data-box');$('canvas').setPointerCapture(e.pointerId)};
+$('canvas').onpointermove=e=>{if(!start)return;const p=point(e);if(draft)draft.remove();draft=svg('rect',{x:Math.min(p[0],start[0]),y:Math.min(p[1],start[1]),width:Math.abs(p[0]-start[0]),height:Math.abs(p[1]-start[1]),fill:'none',stroke:colors[Number($('classId').value)],'stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'});$('canvas').append(draft)};
+$('canvas').onpointerup=e=>{if(!start)return;const p=point(e),distance=Math.hypot(p[0]-start[0],p[1]-start[1])*Number($('zoom').value)/100;
+ if(distance<4&&start.box!==null){selected=Number(start.box)}else{
+ const x=Math.floor(Math.min(start[0],p[0])),y=Math.floor(Math.min(start[1],p[1])),w=Math.ceil(Math.max(start[0],p[0]))-x,h=Math.ceil(Math.max(start[1],p[1]))-y;
+ if(distance>=4&&w>0&&h>0){rememberBoxes();record.objects.bbox.push([x,y,w,h]);record.objects.categories.push(Number($('classId').value));selected=record.objects.bbox.length-1;mark()}}
+ start=null;draft=null;draw()
+};
+$('canvas').onpointercancel=()=>{start=null;draft=null;draw()};
+$('zoom').oninput=scale;$('fit').onclick=fit;
+$('save').onclick=()=>{if(record)mark();flush().catch(e=>message(e.message,true))};
+function clearImage(){undoHistory=[];ready=false;updateUndo();record=null;index=-1;selected=-1;$('canvas').replaceChildren();$('boxes').replaceChildren();$('filename').textContent='';$('status').value='pending';$('note').value='';populate();}
+$('reviewer').onchange=async()=>{
+ const nextReviewer=$('reviewer').value;$('reviewer').disabled=true;
+ try{await flush();activeReviewer=nextReviewer;$('reviewer').value=activeReviewer;localStorage.setItem('tower-reviewer',activeReviewer);$('tower').value='';$('filter').value='';clearImage();progress();const matches=indices();if(matches.length)await go(matches.find(i=>rows[i].record.status==='pending')??matches[0]);else message('Seleccioná un reviewer para abrir su lote.');}
+ catch(e){$('reviewer').value=activeReviewer;message(e.message,true)}finally{$('reviewer').disabled=false}
+};
+$('status').onchange=mark;$('note').oninput=mark;
+$('images').onchange=()=>go(Number($('images').value));
+$('prev').onclick=()=>{const a=indices();go(a[a.indexOf(index)-1]??index)};
+$('next').onclick=()=>{const a=indices();go(a[a.indexOf(index)+1]??index)};
+for(const id of ['tower','filter'])$(id).onchange=async()=>{try{await flush();const matches=indices();populate();if(matches.length)go(matches.includes(index)?index:matches[0]);else {clearImage();message('No hay imágenes con este filtro.')}}catch(e){message(e.message,true)}};
+window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
+(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const tower of [...new Set(rows.map(x=>x.record.tower_id))]){const option=document.createElement('option');option.value=tower;option.textContent=tower;$('tower').append(option)}progress();const matches=indices();populate();if(matches.length)await go(matches.find(i=>rows[i].record.status==='pending')??matches[0]);else message(rows.length?'Seleccioná Cata, Patru o Mathi para abrir su lote.':'El archivo no contiene imágenes.')}catch(e){message(e.message,true)}})();
+}
+</script>
+</html>
