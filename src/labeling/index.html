@@ -13,7 +13,6 @@
 <label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
 <label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option></select>
 <label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
-<label for="classId">Clase para nuevas cajas</label><select id="classId"><option value="0">0 · coating_loss</option><option value="1">1 · rust</option></select>
 <p class="hint">Arrastrá sobre la imagen para dibujar una caja. Podés agregar tantas como necesites. Hacé clic en una caja o en su ficha para seleccionarla. Para ajustar una zona, eliminá su caja y volvé a dibujarla.</p>
 <label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
 <label for="note">Nota</label><textarea id="note" placeholder="Obligatoria si necesita revisión"></textarea>
@@ -38,7 +37,7 @@ if(location.protocol==='file:'){
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 let rows=[], index=-1, record=null, selected=-1, dirty=false, revision=0, timer=null, saving=null, ready=false, start=null, draft=null, navigating=false;
 let undoHistory=[];
-const colors=['#23cfff','#ff793f'];
+const boxColor='#23cfff';
 let activeReviewer=localStorage.getItem('tower-reviewer')||'';
 if(!['Cata','Patru','Mathi'].includes(activeReviewer))activeReviewer='';
 $('reviewer').value=activeReviewer;
@@ -97,9 +96,9 @@ function draw(){
  canvas.setAttribute('viewBox',`0 0 ${record.width} ${record.height}`);
  if(!canvas.querySelector('image'))canvas.prepend(svg('image',{href,width:record.width,height:record.height,'pointer-events':'none'}));
  record.objects.bbox.forEach((b,i)=>{
-  const color=colors[record.objects.categories[i]];
+  const color=boxColor;
   const rect=svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:color,'fill-opacity':i===selected?.22:.07,stroke:i===selected?'white':color,'stroke-width':2,'vector-effect':'non-scaling-stroke','data-box':i});canvas.append(rect);
-  const text=svg('text',{x:b[0],y:b[1],fill:color,'font-size':Math.max(12,16/(Number($('zoom').value)/100)),'dominant-baseline':'hanging','pointer-events':'none',stroke:'#000','stroke-width':.7,'paint-order':'stroke'});text.textContent=`${i+1} · ${['coating_loss','rust'][record.objects.categories[i]]}`;canvas.append(text);
+  const text=svg('text',{x:b[0],y:b[1],fill:color,'font-size':Math.max(12,16/(Number($('zoom').value)/100)),'dominant-baseline':'hanging','pointer-events':'none',stroke:'#000','stroke-width':.7,'paint-order':'stroke'});text.textContent=`${i+1}`;canvas.append(text);
  });
  renderBoxes();updateUndo();
 }
@@ -107,22 +106,20 @@ function renderBoxes(){
  $('boxes').replaceChildren();record.objects.bbox.forEach((box,i)=>{
   const card=document.createElement('div');card.className='box'+(selected===i?' active':'');
   const title=document.createElement('div');title.textContent=`Caja ${i+1} · [${box.map(v=>Math.round(v)).join(', ')}]`;card.append(title);
-  const row=document.createElement('div');row.className='row';const select=document.createElement('select');select.setAttribute('aria-label',`Clase de caja ${i+1}`);
-  ['coating_loss','rust'].forEach((name,k)=>{const option=document.createElement('option');option.value=k;option.textContent=`${k} · ${name}`;select.append(option)});select.value=record.objects.categories[i];
-  select.onchange=()=>{rememberBoxes();record.objects.categories[i]=Number(select.value);selected=i;mark();draw()};
-  const del=document.createElement('button');del.textContent='×';del.title='Eliminar caja';del.onclick=e=>{e.stopPropagation();rememberBoxes();record.objects.bbox.splice(i,1);record.objects.categories.splice(i,1);selected=-1;mark();draw()};
-  row.append(select,del);card.append(row);card.onclick=e=>{if(e.target===select)return;selected=i;draw()};$('boxes').append(card);
+  const row=document.createElement('div');row.className='row';
+  const del=document.createElement('button');del.textContent='×';del.title='Eliminar caja';del.onclick=e=>{e.stopPropagation();rememberBoxes();record.objects.bbox.splice(i,1);selected=-1;mark();draw()};
+  row.append(del);card.append(row);card.onclick=()=>{selected=i;draw()};$('boxes').append(card);
  });
 }
 function scale(){if(!record)return;const factor=Number($('zoom').value)/100;$('canvas').style.width=record.width*factor+'px';$('canvas').style.height=record.height*factor+'px';$('zoomText').textContent=$('zoom').value+'%';draw()}
 function fit(){if(!record)return;const view=$('viewport');$('zoom').value=Math.max(5,Math.min(100,Math.floor(100*Math.min((view.clientWidth-32)/record.width,(view.clientHeight-32)/record.height))));scale()}
 function point(e){const bounds=$('canvas').getBoundingClientRect();return [Math.max(0,Math.min(record.width,(e.clientX-bounds.left)*record.width/bounds.width)),Math.max(0,Math.min(record.height,(e.clientY-bounds.top)*record.height/bounds.height))]}
 $('canvas').onpointerdown=e=>{if(!ready||e.button!==0)return;e.preventDefault();start=point(e);start.box=e.target.getAttribute('data-box');$('canvas').setPointerCapture(e.pointerId)};
-$('canvas').onpointermove=e=>{if(!start)return;const p=point(e);if(draft)draft.remove();draft=svg('rect',{x:Math.min(p[0],start[0]),y:Math.min(p[1],start[1]),width:Math.abs(p[0]-start[0]),height:Math.abs(p[1]-start[1]),fill:'none',stroke:colors[Number($('classId').value)],'stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'});$('canvas').append(draft)};
+$('canvas').onpointermove=e=>{if(!start)return;const p=point(e);if(draft)draft.remove();draft=svg('rect',{x:Math.min(p[0],start[0]),y:Math.min(p[1],start[1]),width:Math.abs(p[0]-start[0]),height:Math.abs(p[1]-start[1]),fill:'none',stroke:boxColor,'stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'});$('canvas').append(draft)};
 $('canvas').onpointerup=e=>{if(!start)return;const p=point(e),distance=Math.hypot(p[0]-start[0],p[1]-start[1])*Number($('zoom').value)/100;
  if(distance<4&&start.box!==null){selected=Number(start.box)}else{
  const x=Math.floor(Math.min(start[0],p[0])),y=Math.floor(Math.min(start[1],p[1])),w=Math.ceil(Math.max(start[0],p[0]))-x,h=Math.ceil(Math.max(start[1],p[1]))-y;
- if(distance>=4&&w>0&&h>0){rememberBoxes();record.objects.bbox.push([x,y,w,h]);record.objects.categories.push(Number($('classId').value));selected=record.objects.bbox.length-1;mark()}}
+ if(distance>=4&&w>0&&h>0){rememberBoxes();record.objects.bbox.push([x,y,w,h]);selected=record.objects.bbox.length-1;mark()}}
  start=null;draft=null;draw()
 };
 $('canvas').onpointercancel=()=>{start=null;draft=null;draw()};

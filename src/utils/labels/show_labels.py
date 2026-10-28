@@ -7,12 +7,11 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Rectangle
 from PIL import Image
 
-CLASS_NAMES = {0: "coating_loss", 1: "rust"}
-CLASS_COLORS = {0: "deepskyblue", 1: "orangered"}
+BOX_COLOR = "deepskyblue"
 
 
 def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
-    """Grafica una imagen con todas sus cajas y clases del JSONL indicado.
+    """Grafica una imagen con todas sus cajas del JSONL indicado.
 
     Args:
         image_path: Ruta a la imagen original.
@@ -24,7 +23,7 @@ def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
             o seguir editándola antes de mostrarla.
 
     Las cajas deben estar en formato [x_min, y_min, width, height], en píxeles,
-    con sus clases en objects.categories. Si no hay registros para la imagen,
+    en objects.bbox. Si no hay registros para la imagen,
     las listas están vacías o el archivo de labels no existe, se muestra solo
     la imagen. Las rutas de imagen inválidas y los labels mal formados generan
     una excepción.
@@ -56,9 +55,7 @@ def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
                 ):
                     continue
                 objects = record["objects"]
-                annotations.extend(
-                    zip(objects["bbox"], objects["categories"], strict=True)
-                )
+                annotations.extend(objects["bbox"])
 
     # No aplicar rotación EXIF: las cajas usan la matriz original de píxeles.
     with Image.open(image_path) as image:
@@ -66,13 +63,13 @@ def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
 
     _, ax = plt.subplots(figsize=figsize)
     ax.imshow(pixels)
-    for (x, y, width, height), class_id in annotations:
-        color = CLASS_COLORS[class_id]
+    for x, y, width, height in annotations:
+        color = BOX_COLOR
         ax.add_patch(
             Rectangle((x, y), width, height, fill=False, edgecolor=color, linewidth=2)
         )
         ax.annotate(
-            f"{class_id}: {CLASS_NAMES[class_id]}",
+            "Defecto",
             xy=(x, y),
             xytext=(0, 8),
             textcoords="offset points",

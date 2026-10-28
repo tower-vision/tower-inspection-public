@@ -155,17 +155,15 @@ class Store:
             if not isinstance(note, str) or (status == "needs_review" and not note.strip()):
                 raise ValueError("Agregá una nota para indicar qué falta revisar.")
             objects = payload.get("objects", {})
-            boxes, categories = objects.get("bbox"), objects.get("categories")
-            if not isinstance(boxes, list) or not isinstance(categories, list) or len(boxes) != len(categories):
-                raise ValueError("Las cajas y clases deben tener igual longitud.")
+            boxes = objects.get("bbox")
+            if not isinstance(boxes, list):
+                raise ValueError("Las cajas deben ser una lista.")
             with Image.open(self.image_path(original)) as image:
                 width, height = image.size
             if (original["width"], original["height"]) != (width, height):
                 raise ValueError("Las dimensiones del metadata no coinciden con la imagen original.")
             seen = set()
-            for box, category in zip(boxes, categories):
-                if type(category) is not int or category not in (0, 1):
-                    raise ValueError("Clase inválida.")
+            for box in boxes:
                 if not isinstance(box, list) or len(box) != 4 or any(type(v) not in (int, float) or not math.isfinite(v) for v in box):
                     raise ValueError("Caja inválida.")
                 x, y, w, h = box
@@ -175,8 +173,9 @@ class Store:
                     raise ValueError("Hay cajas duplicadas.")
                 seen.add(tuple(box))
             updated = deepcopy(original)
-            updated.update(objects={**original["objects"], "bbox": boxes, "categories": categories},
-                           status=status, reviewer=reviewer.strip())
+            updated_objects = {**original["objects"], "bbox": boxes}
+            updated_objects.pop("categories", None)
+            updated.update(objects=updated_objects, status=status, reviewer=reviewer.strip())
             if note.strip():
                 updated["note"] = note.strip()
             else:

@@ -14,14 +14,14 @@ class StoreTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         Image.new('RGB', (100, 80)).save(self.root / 'image.png')
         self.record = dict(tower_id='T01', file_name='image.png', width=100, height=80,
-                           objects=dict(bbox=[], categories=[]), status='pending', custom='preserved')
+                           objects=dict(bbox=[]), status='pending', custom='preserved')
         self.other = dict(self.record, file_name='other.png')
         self.path = self.root / 'metadata.jsonl'
         self.path.write_text('\n'.join(json.dumps(r) for r in [self.record, self.other])+'\n')
         self.original = self.path.read_bytes()
         self.store = Store(self.path, self.root)
         self.payload = dict(index=0, version=version(self.record), reviewer=self.store.assigned_reviewer(self.record), status='reviewed',
-                            note='', objects=dict(bbox=[[1, 2, 10, 20], [50, 50, 50, 30]], categories=[0, 1]))
+                            note='', objects=dict(bbox=[[1, 2, 10, 20], [50, 50, 50, 30]]))
 
     def test_save_preserves_other_fields_records_and_backup(self):
         result = self.store.save(self.payload)
@@ -34,6 +34,13 @@ class StoreTests(unittest.TestCase):
         backups = list((self.root / 'manual_labeling_backups').glob('*.jsonl'))
         self.assertEqual(backups[0].read_bytes(), self.original)
 
+    def test_save_removes_legacy_categories(self):
+        legacy = {**self.record, 'objects': {'bbox': [], 'categories': [], 'extra': 'preserved'}}
+        self.path.write_text('\n'.join(json.dumps(r) for r in [legacy, self.other]) + '\n')
+        self.payload['version'] = version(legacy)
+        result = self.store.save(self.payload)
+        self.assertEqual(result['record']['objects'], {'bbox': self.payload['objects']['bbox'], 'extra': 'preserved'})
+
     def test_conflicting_session_cannot_overwrite(self):
         self.store.save(self.payload)
         with self.assertRaises(ConflictError):
@@ -41,18 +48,17 @@ class StoreTests(unittest.TestCase):
 
     def test_invalid_annotations_do_not_change_file(self):
         cases = [dict(reviewer='Otra persona'), dict(reviewer=next(r for r in REVIEWERS if r != self.payload['reviewer'])), dict(reviewer=' '), dict(status='invalid'), dict(status='needs_review'),
-                 dict(objects=dict(bbox=[[90, 0, 20, 10]], categories=[0])),
-                 dict(objects=dict(bbox=[[0, 0, 1, 1]], categories=[])),
-                 dict(objects=dict(bbox=[[0, 0, 1, 1]], categories=[True])),
-                 dict(objects=dict(bbox=[[0, 0, float('nan'), 1]], categories=[0])),
-                 dict(objects=dict(bbox=[[0, 0, 1, 1]]*2, categories=[0, 1]))]
+                 dict(objects=dict(bbox=[[90, 0, 20, 10]])),
+                 dict(objects=dict(bbox=None)),
+                 dict(objects=dict(bbox=[[0, 0, float('nan'), 1]])),
+                 dict(objects=dict(bbox=[[0, 0, 1, 1]]*2))]
         for change in cases:
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.store.save({**self.payload, **change})
             self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_negative_image_and_note(self):
-        self.payload.update(objects=dict(bbox=[], categories=[]), status='needs_review', note='Zona borrosa')
+        self.payload.update(objects=dict(bbox=[]), status='needs_review', note='Zona borrosa')
         self.store.save(self.payload)
         self.assertEqual(self.store.read()[0]['note'], 'Zona borrosa')
 
