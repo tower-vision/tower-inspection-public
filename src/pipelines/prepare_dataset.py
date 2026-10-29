@@ -1,16 +1,39 @@
-"""Prepara el dataset YOLO: python -m src.pipelines.prepare_dataset."""
+r"""Prepara un dataset YOLO a partir de las imágenes y anotaciones revisadas.
+
+Desde la raíz del repositorio, con las dependencias instaladas y las imágenes
+descargadas, ejecutar:
+
+    .venv/bin/python -m src.pipelines.prepare_dataset
+
+Por defecto lee el inventario artifacts/metadata.jsonl, busca las imágenes en
+data/raw/ y escribe el resultado en data/processed/yolo/. Para usar otras rutas:
+
+    .venv/bin/python -m src.pipelines.prepare_dataset \
+        --metadata artifacts/metadata.jsonl --images data/raw \
+        --output data/processed/yolo_v2
+
+--metadata indica el archivo JSONL con las anotaciones; --images, la carpeta
+raíz de las imágenes; y --output, la carpeta de salida, que debe ser nueva o
+estar vacía. Las rutas relativas se resuelven desde el directorio de ejecución.
+
+El script valida todo el inventario y exporta solo registros con estado reviewed,
+incluidas las negativas confirmadas. Distribuye las imágenes por torre: T01,
+T03 y T04 para train; T05 para val; T02 para test. T06 queda fuera. El reparto
+puede modificarse en config/dataset.py (SPLIT_TOWERS).
+
+La salida contiene las imágenes en images/, las etiquetas YOLO en labels/ y la
+configuración data.yaml. Cada imagen tiene una etiqueta .txt con sus cajas; si
+es una negativa confirmada, el archivo está vacío. La ruta de data.yaml se
+imprime al terminar. Para consultar los argumentos, ejecutar con --help.
+"""
 
 import argparse
 from pathlib import Path
 
+from config.dataset import SPLIT_TOWERS
 from src.preprocessing import export_yolo
 
 ROOT = Path(__file__).resolve().parents[2]
-SPLIT_TOWERS = {
-    "train": ["T01", "T03", "T04"],
-    "val": ["T05"],
-    "test": ["T02"],
-}
 
 
 def prepare_dataset(
@@ -21,7 +44,7 @@ def prepare_dataset(
     """Exporta las imágenes revisadas y sus anotaciones al formato YOLO.
 
     Distribuye las imágenes en train, val y test según las torres definidas
-    en ``SPLIT_TOWERS``. La carpeta de salida debe ser nueva o estar vacía.
+    en ``config/dataset.py``. La carpeta de salida debe ser nueva o estar vacía.
 
     Args:
         metadata_path (Path, optional): Inventario de imágenes y anotaciones en
@@ -55,7 +78,9 @@ def prepare_dataset(
 
 def main() -> None:
     """Procesa los argumentos de línea de comandos y prepara el dataset YOLO."""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     parser.add_argument(
         "--metadata",
         type=Path,
