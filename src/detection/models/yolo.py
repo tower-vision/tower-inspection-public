@@ -10,8 +10,8 @@ class YOLODetector(BaseDetector):
     def __init__(self, model: str | Path):
         self.model = YOLO(model)
 
-    def train(self, config: dict[str, Any]) -> Path:
-        self.model.train(**config)
+    def train(self, config: dict[str, Any], device: str) -> Path:
+        self.model.train(**config, device=device)
         return Path(self.model.trainer.best)
 
     def predict(

@@ -15,7 +15,7 @@ class Detection:
 
 class BaseDetector(ABC):
     @abstractmethod
-    def train(self, config: dict[str, Any]) -> Path:
+    def train(self, config: dict[str, Any], device: str) -> Path:
         """Entrena y devuelve la ruta al mejor checkpoint."""
         ...
 
