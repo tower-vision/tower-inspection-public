@@ -5,6 +5,7 @@ import math
 from pathlib import Path, PurePosixPath
 
 from PIL import Image
+from tqdm import tqdm
 
 ROOT = Path(__file__).resolve().parents[2]
 STATUSES = ("pending", "needs_review", "reviewed")
@@ -48,7 +49,14 @@ def validate_metadata(metadata_path: str, images_dir: str):
         )
 
     with Path(metadata_path).open(encoding="utf-8") as stream:
-        for line_number, line in enumerate(stream, start=1):
+        total_lines = sum(1 for _ in stream)
+        stream.seek(0)
+        for line_number, line in tqdm(
+            enumerate(stream, start=1),
+            total=total_lines,
+            desc="Validando metadatos",
+            unit="línea",
+        ):
             if not line.strip():
                 continue
             total_records += 1
