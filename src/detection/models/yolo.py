@@ -7,7 +7,7 @@ from .base import BaseDetector, Detection
 
 
 class YOLODetector(BaseDetector):
-    def __init__(self, model: str | Path):
+    def __init__(self, model: Path | str):
         self.model = YOLO(model)
 
     def train(self, config: dict[str, Any], device: str) -> Path:
@@ -16,7 +16,7 @@ class YOLODetector(BaseDetector):
 
     def predict(
         self,
-        image: Path,
+        image: Path | str,
         confidence: float,
         **kwargs: Any,
     ) -> list[Detection]:
@@ -45,7 +45,7 @@ class YOLODetector(BaseDetector):
 
     def evaluate(
         self,
-        data: Path,
+        data: Path | str,
         split: str,
         **kwargs: Any,
     ) -> dict[str, float]:
@@ -61,3 +61,6 @@ class YOLODetector(BaseDetector):
             "map50": float(metrics.box.map50),
             "map50_95": float(metrics.box.map),
         }
+        
+    def save_weights(self, destination: Path | str, name: str) -> None:
+        self.model.save(Path(destination) / name)

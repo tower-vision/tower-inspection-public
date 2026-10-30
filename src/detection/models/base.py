@@ -22,7 +22,7 @@ class BaseDetector(ABC):
     @abstractmethod
     def predict(
         self,
-        image: Path,
+        image: Path | str,
         confidence: float,
         **kwargs: Any,
     ) -> list[Detection]:
@@ -32,9 +32,14 @@ class BaseDetector(ABC):
     @abstractmethod
     def evaluate(
         self,
-        data: Path,
+        data: Path | str,
         split: str,
         **kwargs: Any,
     ) -> dict[str, float]:
         """Devuelve las métricas de evaluación."""
+        ...
+
+    @abstractmethod
+    def save_weights(self, destination: Path | str, name: str) -> None:
+        """Guarda los pesos del modelo."""
         ...
