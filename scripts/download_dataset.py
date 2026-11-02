@@ -19,6 +19,7 @@ from fnmatch import fnmatch
 from pathlib import Path
 
 from huggingface_hub import hf_hub_download, list_repo_files
+from tqdm import tqdm
 
 REPO_ID = "tower-vision/tower-data"
 
@@ -36,7 +37,7 @@ def main():
     output_dir = Path(args.output_dir)
     missing = [f for f in files if not (output_dir / f).exists()]
     print(f"{len(files) - len(missing)} archivos existentes; se descargarán {len(missing)}.")
-    for filename in missing:
+    for filename in tqdm(missing, desc="Descargando archivos", unit="archivo"):
         hf_hub_download(REPO_ID, filename, repo_type="dataset", local_dir=output_dir)
 
 
