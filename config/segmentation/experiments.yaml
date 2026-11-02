@@ -1,0 +1,5 @@
+base: base.yaml
+
+experiments:
+  - name: yolo11n_seg_1024_seed42
+    model: yolo11n-seg.pt

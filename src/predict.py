@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from .models import BaseDetector
+from .models import BaseModel
 
 
 def predict_images(
-    model: BaseDetector,
+    model: BaseModel,
     source: Path | str,
     output_dir: Path | str,
     imgsz: int,

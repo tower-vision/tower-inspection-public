@@ -1,0 +1,7 @@
+data: data/processed/yolo_seg/data.yaml
+imgsz: 1024
+epochs: 100
+patience: 20
+batch: 4
+seed: 42
+project: artifacts/segmentation

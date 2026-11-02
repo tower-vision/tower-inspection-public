@@ -1,6 +1,7 @@
 from pathlib import Path
 
-def evaluate_detector(
+
+def evaluate_model(
     weights: Path,
     data: Path,
     split: str,
