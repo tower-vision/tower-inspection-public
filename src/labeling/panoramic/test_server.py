@@ -88,6 +88,49 @@ class ReviewTest(unittest.TestCase):
         self.assertIsNone(row['suggestion'])
         self.assertTrue(row['suggestion_outdated'])
 
+    def test_inventory_tracks_locations_and_review_actions(self):
+        inventory = self.root / 'inventory.json'
+        store = Store(self.images, self.root / 'state.json', inventory=inventory)
+        store.save_inventory()
+        def entry():
+            return json.loads(inventory.read_text())['imagenes'][self.key]
+        self.assertEqual(entry()['estados'], ['panoramic'])
+        self.assertFalse(entry()['revisada'])
+        store.action(self.key, 'copy')
+        self.assertEqual(entry()['estados'], ['panoramic', 'zoom'])
+        self.assertTrue(entry()['revisada'])
+        store.action(self.key, 'archive')
+        self.assertEqual(entry()['estados'], ['eliminada', 'zoom'])
+        self.assertIn('recuperacion', entry()['archivos'])
+        store.action(self.key, 'restore')
+        self.assertEqual(entry()['estados'], ['panoramic', 'zoom'])
+        self.assertFalse(entry()['revisada'])
+        store.action(self.key, 'review')
+        self.assertTrue(entry()['revisada'])
+
+    def test_inventory_distinguishes_same_name_with_different_content(self):
+        zoom = self.images / 'T01/zoom/example.JPG'
+        zoom.parent.mkdir()
+        zoom.write_bytes(b'different')
+        inventory = self.root / 'inventory.json'
+        store = Store(self.images, self.root / 'state.json', inventory=inventory)
+        store.save_inventory()
+        entries = json.loads(inventory.read_text())['imagenes']
+        self.assertEqual(entries[self.key]['estados'], ['panoramic'])
+        self.assertTrue(entries[self.key]['conflicto_nombre_zoom'])
+        self.assertEqual(entries['T01/zoom/example.JPG']['estados'], ['zoom'])
+        self.assertIsNone(entries['T01/zoom/example.JPG']['revisada'])
+
+    def test_batch_assignment_survives_archive_and_restore(self):
+        batches = self.root / 'batches.json'
+        batches.write_text(json.dumps({'version': 1, 'asignaciones': {self.key: 'lote_2'}}), encoding='utf-8')
+        store = Store(self.images, self.root / 'state.json', batches=batches)
+        self.assertEqual(store.list()[0]['batch'], 'lote_2')
+        store.action(self.key, 'archive')
+        self.assertEqual(store.list()[0]['batch'], 'lote_2')
+        store.action(self.key, 'restore')
+        self.assertEqual(store.list()[0]['batch'], 'lote_2')
+
     def test_http_requires_custom_header_for_writes(self):
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.store))
         worker = threading.Thread(target=server.serve_forever, daemon=True)

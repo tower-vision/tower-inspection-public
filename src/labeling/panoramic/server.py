@@ -16,12 +16,15 @@ EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'}
 
 
 class Store:
-    def __init__(self, images, state, suggestions=None):
+    def __init__(self, images, state, suggestions=None, inventory=None, batches=None):
         self.images = Path(images).resolve()
         self.archive = self.images / '.panoramic_review_removed'
         self.state = Path(state).resolve()
         self.suggestions = Path(suggestions).resolve() if suggestions else None
+        self.inventory = Path(inventory).resolve() if inventory else None
+        self.batches = Path(batches).resolve() if batches else None
         self.lock = threading.RLock()
+        self.same_cache = {}
         self.reviewed = json.loads(self.state.read_text(encoding='utf-8')) if self.state.exists() else {}
         if not isinstance(self.reviewed, dict):
             raise ValueError('El archivo de estado no es válido')
@@ -52,6 +55,14 @@ class Store:
 
     def list(self):
         with self.lock:
+            assignments = {}
+            if self.batches and self.batches.exists():
+                batches = json.loads(self.batches.read_text(encoding='utf-8'))
+                if not isinstance(batches, dict) or batches.get('version') != 1 or not isinstance(batches.get('asignaciones'), dict):
+                    raise ValueError('El archivo de lotes no tiene un formato válido')
+                assignments = batches['asignaciones']
+                if any(value not in ('lote_1', 'lote_2', 'lote_3') for value in assignments.values()):
+                    raise ValueError('El archivo de lotes contiene una asignación inválida')
             suggestions = {}
             if self.suggestions and self.suggestions.exists():
                 data = json.loads(self.suggestions.read_text(encoding='utf-8'))
@@ -95,7 +106,8 @@ class Store:
                 rows.append({'path': key, 'tower': PurePosixPath(key).parts[0],
                              'archived': archived.is_file(), 'in_panoramic': source.is_file(),
                              'zoom_exists': zoom.is_file(), 'reviewed': bool(self.reviewed.get(key)),
-                             'suggestion': suggestion, 'suggestion_outdated': outdated})
+                             'suggestion': suggestion, 'suggestion_outdated': outdated,
+                             'batch': assignments.get(key)})
             return rows
 
     def save_state(self):
@@ -112,6 +124,79 @@ class Store:
         finally:
             if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
+
+    def matching_zoom(self, key, source, zoom):
+        """Compare same-named files, reusing results only while both stats match."""
+        a, b = source.stat(), zoom.stat()
+        fingerprint = (a.st_size, a.st_mtime_ns, b.st_size, b.st_mtime_ns)
+        cached = self.same_cache.get(key)
+        if cached and cached[0] == fingerprint:
+            return cached[1]
+        matched = source.samefile(zoom) or self.same(source, zoom)
+        after_a, after_b = source.stat(), zoom.stat()
+        if fingerprint != (after_a.st_size, after_a.st_mtime_ns, after_b.st_size, after_b.st_mtime_ns):
+            raise ValueError(f'Los archivos cambiaron durante la comparación: {key}')
+        self.same_cache[key] = (fingerprint, matched)
+        return matched
+
+    def save_inventory(self):
+        """Save actual local locations; review status is not inferred from GPT."""
+        if self.inventory is None:
+            return
+        with self.lock:
+            entries = {}
+            matched_zoom = set()
+            for row in self.list():
+                key = row['path']
+                source, zoom, archived = self.paths(key)
+                paths = {}
+                states = []
+                if row['in_panoramic']:
+                    paths['panoramic'] = source.relative_to(self.images).as_posix()
+                    states.append('panoramic')
+                if row['archived']:
+                    paths['recuperacion'] = archived.relative_to(self.images).as_posix()
+                    if not row['in_panoramic']:
+                        states.append('eliminada')
+                original = source if row['in_panoramic'] else archived
+                conflict = False
+                if row['zoom_exists']:
+                    if self.matching_zoom(key, original, zoom):
+                        paths['zoom'] = zoom.relative_to(self.images).as_posix()
+                        states.append('zoom')
+                        matched_zoom.add(paths['zoom'])
+                    else:
+                        conflict = True
+                entries[key] = {'torre': row['tower'], 'estados': states,
+                                'archivos': paths, 'revisada': row['reviewed'],
+                                'conflicto_nombre_zoom': conflict}
+            for directory in sorted(self.images.glob('T*/zoom')):
+                if not directory.is_dir():
+                    continue
+                for path in sorted(directory.iterdir()):
+                    if not path.is_file() or path.suffix.lower() not in EXTENSIONS:
+                        continue
+                    resolved = path.resolve()
+                    if not resolved.is_relative_to(self.images):
+                        raise ValueError('Ruta fuera del dataset')
+                    relative = path.relative_to(self.images).as_posix()
+                    if relative not in matched_zoom:
+                        entries[relative] = {'torre': directory.parent.name, 'estados': ['zoom'],
+                                             'archivos': {'zoom': relative}, 'revisada': None,
+                                             'conflicto_nombre_zoom': False}
+            self.inventory.parent.mkdir(parents=True, exist_ok=True)
+            temporary = None
+            try:
+                with tempfile.NamedTemporaryFile('w', encoding='utf-8', dir=self.inventory.parent, delete=False) as f:
+                    temporary = f.name
+                    json.dump({'version': 1, 'imagenes': entries}, f, ensure_ascii=False, indent=2)
+                    f.write('\n')
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.replace(temporary, self.inventory)
+            finally:
+                if temporary and os.path.exists(temporary):
+                    os.unlink(temporary)
 
     def action(self, key, action):
         with self.lock:
@@ -156,6 +241,7 @@ class Store:
             else:
                 raise ValueError('Acción desconocida')
             self.save_state()
+            self.save_inventory()
 
 
 def make_handler(store):
@@ -220,11 +306,16 @@ def main():
     parser.add_argument('--images', type=Path, default=ROOT / 'data/raw')
     parser.add_argument('--state', type=Path, default=ROOT / 'artifacts/panoramic_review.json')
     parser.add_argument('--suggestions', type=Path, default=ROOT / 'artifacts/panoramic_suggestions.json')
+    parser.add_argument('--inventory', type=Path, default=ROOT / 'artifacts/panoramic_inventory.json')
+    parser.add_argument('--batches', type=Path, default=ROOT / 'artifacts/panoramic_batches.json')
     parser.add_argument('--port', type=int, default=8766)
     args = parser.parse_args()
     if not args.images.is_dir():
         parser.error(f'No existe el directorio: {args.images}')
-    server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(Store(args.images, args.state, args.suggestions)))
+    store = Store(args.images, args.state, args.suggestions, args.inventory, args.batches)
+    print('Actualizando inventario de imágenes…', flush=True)
+    store.save_inventory()
+    server = ThreadingHTTPServer(('127.0.0.1', args.port), make_handler(store))
     print(f'Visor disponible en http://127.0.0.1:{args.port}', flush=True)
     try:
         server.serve_forever()
