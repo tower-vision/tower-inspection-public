@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image
-from server import Store, ConflictError, version, REVIEWERS
+from labeling.boxes.server import Store, ConflictError, version, REVIEWERS
 
 
 class StoreTests(unittest.TestCase):
