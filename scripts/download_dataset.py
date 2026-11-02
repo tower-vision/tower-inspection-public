@@ -7,8 +7,8 @@ Ejemplo:
     # Descargar todo en data/raw
     python scripts/download_dataset.py
 
-    # Elegir destino y descargar solo zoom
-    python scripts/download_dataset.py --output-dir data/raw --include "*/zoom/*"
+    # Elegir destino y descargar solo detection
+    python scripts/download_dataset.py --output-dir data/raw --include "*/detection/*"
 
     # Descargar solo panoramic
     python scripts/download_dataset.py --include "*/panoramic/*"
