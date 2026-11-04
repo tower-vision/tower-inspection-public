@@ -33,7 +33,7 @@ def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
 
     Example:
         >>> ax = show_labels(
-        ...     "data/raw/T02/zoom/ejemplo.JPG",
+        ...     "data/raw/T02/detection/ejemplo.JPG",
         ...     "artifacts/labeling/v001/metadata.jsonl",
         ... )
     """

@@ -30,7 +30,7 @@ if(location.protocol==='file:'){
  const title=document.createElement('h1');title.textContent='Abrí el visor desde el servidor local';
  const explanation=document.createElement('p');explanation.textContent='Este archivo HTML necesita el servidor para cargar las imágenes, los lotes y guardar las etiquetas.';
  const instruction=document.createElement('p');instruction.textContent='Desde la carpeta del proyecto, ejecutá:';
- const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/server.py';command.style.cssText='padding:14px;background:#080d12;white-space:pre-wrap';
+ const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/boxes/server.py';command.style.cssText='padding:14px;background:#080d12;white-space:pre-wrap';
  const link=document.createElement('a');link.href='http://127.0.0.1:8765';link.textContent='Abrir el etiquetador en http://127.0.0.1:8765';link.style.color='#23cfff';
  panel.append(title,explanation,instruction,command,link);document.body.append(panel);
 }else{

@@ -1,14 +1,14 @@
 """
-Descarga las imágenes de `detection` (set de zoom publicado en Hugging Face)
-correspondientes a un lote de artifacts/panoramic_batches.json.
+Descarga las imágenes de `detection` (conjunto publicado en Hugging Face)
+correspondientes a un lote de artifacts/panoramic/panoramic_batches.json.
 
 Cada asignación del lote es una panorámica "TXX/panoramic/NOMBRE"; su gemelo en
 el dataset es "TXX/detection/NOMBRE". Se descargan sólo los gemelos que existen
-en el repositorio, es decir, las panorámicas de ese lote que fueron a zoom.
+en el repositorio, es decir, las panorámicas de ese lote que fueron seleccionadas para detección.
 Conserva la estructura del dataset y omite los archivos ya existentes.
 
 Ejemplos:
-    # Las imágenes a zoom del lote 1 (p. ej. las de un compañero)
+    # Las imágenes de detection del lote 1 (p. ej. las de un compañero)
     python scripts/download_detection_lote.py --lote lote_1
 
     # Sólo ver cuántas son, sin descargar
@@ -23,7 +23,7 @@ from huggingface_hub import hf_hub_download, list_repo_files
 from tqdm import tqdm
 
 REPO_ID = "tower-vision/tower-data"
-BATCHES = Path("artifacts/panoramic_batches.json")
+BATCHES = Path("artifacts/panoramic/panoramic_batches.json")
 
 
 def detection_twin(panoramic_path: str) -> str:
@@ -50,12 +50,12 @@ def main():
 
     repo = set(list_repo_files(REPO_ID, repo_type="dataset"))
     twins = [detection_twin(r) for r in lote]
-    en_zoom = [t for t in twins if t in repo]
+    en_detection = [t for t in twins if t in repo]
 
     output_dir = Path(args.output_dir)
-    pending = [t for t in en_zoom if not (output_dir / t).exists()]
-    print(f"{args.lote}: {len(lote)} asignadas | a zoom (en detection de HF): "
-          f"{len(en_zoom)} | ya en disco: {len(en_zoom) - len(pending)} | "
+    pending = [t for t in en_detection if not (output_dir / t).exists()]
+    print(f"{args.lote}: {len(lote)} asignadas | en detection de HF: "
+          f"{len(en_detection)} | ya en disco: {len(en_detection) - len(pending)} | "
           f"a descargar: {len(pending)}.")
 
     if args.dry_run:

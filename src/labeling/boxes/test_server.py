@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from PIL import Image
-from labeling.boxes.server import Store, ConflictError, version, REVIEWERS
+from src.labeling.boxes.server import Store, ConflictError, version, REVIEWERS
 
 
 class StoreTests(unittest.TestCase):
@@ -74,6 +74,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(Store(path, self.root).assignments, store.assignments)
         self.assertEqual(store.batches_path.read_bytes(), before)
         self.assertEqual(set(store.assignments), {(r['tower_id'], r['file_name']) for r in records})
+
+    def test_explicit_batches_path_is_created_and_reused(self):
+        batches = self.root / 'boxes' / 'assignments.json'
+        store = Store(self.path, self.root, batches)
+        self.assertTrue(batches.is_file())
+        self.assertEqual(Store(self.path, self.root, batches).assignments, store.assignments)
+        self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_image_paths_cannot_escape_root(self):
         with self.assertRaises(ValueError):

@@ -1,4 +1,4 @@
-"""Local manual bounding-box editor. Run: python src/labeling/server.py."""
+"""Local manual bounding-box editor. Run: python src/labeling/boxes/server.py."""
 import argparse
 from copy import deepcopy
 from contextlib import contextmanager
@@ -25,7 +25,7 @@ if os.name == "nt":
 else:
     import fcntl
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 REVIEWERS = ("Cata", "Patru", "Mathi")
 STATUSES = {"pending", "needs_review", "reviewed"}
 
@@ -72,10 +72,12 @@ class ConflictError(ValueError):
 
 
 class Store:
-    def __init__(self, metadata, images):
+    def __init__(self, metadata, images, batches=None):
         self.metadata = Path(metadata).resolve()
         self.images = Path(images).resolve()
-        self.batches_path = self.metadata.with_name(self.metadata.stem + "_reviewer_batches.json")
+        self.batches_path = (Path(batches).resolve() if batches else
+                             self.metadata.with_name(self.metadata.stem + "_reviewer_batches.json"))
+        self.batches_path.parent.mkdir(parents=True, exist_ok=True)
         self.assignments = self.load_batches()
 
     def load_batches(self):
@@ -92,7 +94,7 @@ class Store:
                 ]}
                 temporary = None
                 try:
-                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.metadata.parent, delete=False) as stream:
+                    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.batches_path.parent, delete=False) as stream:
                         temporary = stream.name
                         json.dump(batches, stream, ensure_ascii=False, indent=2)
                         stream.write("\n")
@@ -261,9 +263,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metadata", type=Path, default=ROOT / "artifacts/metadata.jsonl")
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
+    parser.add_argument("--batches", type=Path, help="Archivo de asignaciones de reviewers")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    store = Store(args.metadata, args.images)
+    batches = args.batches
+    if batches is None and args.metadata.resolve() == (ROOT / "artifacts/metadata.jsonl").resolve():
+        batches = ROOT / "artifacts/boxes/metadata_reviewer_batches.json"
+    store = Store(args.metadata, args.images, batches)
     print(f"{len(store.read())} imágenes. Abrí http://127.0.0.1:{args.port} (Ctrl+C para cerrar)", flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store))
     try:

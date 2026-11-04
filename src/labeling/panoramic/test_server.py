@@ -28,11 +28,11 @@ class ReviewTest(unittest.TestCase):
         self.store.action(self.key, 'copy')
         self.store.action(self.key, 'copy')
         self.assertEqual(self.source.read_bytes(), b'original')
-        self.assertEqual((self.images / 'T01/zoom/example.JPG').read_bytes(), b'original')
+        self.assertEqual((self.images / 'T01/detection/example.JPG').read_bytes(), b'original')
         self.assertTrue(Store(self.images, self.root / 'state.json').list()[0]['reviewed'])
 
-    def test_conflicting_zoom_is_not_overwritten(self):
-        target = self.images / 'T01/zoom/example.JPG'
+    def test_conflicting_detection_is_not_overwritten(self):
+        target = self.images / 'T01/detection/example.JPG'
         target.parent.mkdir()
         target.write_bytes(b'different')
         with self.assertRaises(ValueError):
@@ -57,7 +57,7 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(self.store.list()[0]['archived'])
 
     def test_rejects_paths_outside_dataset(self):
-        for key in ('../panoramic/file.jpg', '/T01/panoramic/file.jpg', 'T01/panoramic/../file.jpg', 'T01/zoom/file.jpg'):
+        for key in ('../panoramic/file.jpg', '/T01/panoramic/file.jpg', 'T01/panoramic/../file.jpg', 'T01/detection/file.jpg'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.store.action(key, 'copy')
 
@@ -70,7 +70,7 @@ class ReviewTest(unittest.TestCase):
         row = store.list()[0]
         self.assertEqual(row['suggestion']['decision'], 'zoom')
         self.assertFalse(row['reviewed'])
-        self.assertFalse(row['zoom_exists'])
+        self.assertFalse(row['detection_exists'])
         self.assertTrue(self.source.exists())
         proposals.write_text(json.dumps({'version': 1, 'suggestions': {}}), encoding='utf-8')
         self.assertIsNone(store.list()[0]['suggestion'])
@@ -97,29 +97,29 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(entry()['estados'], ['panoramic'])
         self.assertFalse(entry()['revisada'])
         store.action(self.key, 'copy')
-        self.assertEqual(entry()['estados'], ['panoramic', 'zoom'])
+        self.assertEqual(entry()['estados'], ['panoramic', 'detection'])
         self.assertTrue(entry()['revisada'])
         store.action(self.key, 'archive')
-        self.assertEqual(entry()['estados'], ['eliminada', 'zoom'])
+        self.assertEqual(entry()['estados'], ['eliminada', 'detection'])
         self.assertIn('recuperacion', entry()['archivos'])
         store.action(self.key, 'restore')
-        self.assertEqual(entry()['estados'], ['panoramic', 'zoom'])
+        self.assertEqual(entry()['estados'], ['panoramic', 'detection'])
         self.assertFalse(entry()['revisada'])
         store.action(self.key, 'review')
         self.assertTrue(entry()['revisada'])
 
     def test_inventory_distinguishes_same_name_with_different_content(self):
-        zoom = self.images / 'T01/zoom/example.JPG'
-        zoom.parent.mkdir()
-        zoom.write_bytes(b'different')
+        detection = self.images / 'T01/detection/example.JPG'
+        detection.parent.mkdir()
+        detection.write_bytes(b'different')
         inventory = self.root / 'inventory.json'
         store = Store(self.images, self.root / 'state.json', inventory=inventory)
         store.save_inventory()
         entries = json.loads(inventory.read_text())['imagenes']
         self.assertEqual(entries[self.key]['estados'], ['panoramic'])
-        self.assertTrue(entries[self.key]['conflicto_nombre_zoom'])
-        self.assertEqual(entries['T01/zoom/example.JPG']['estados'], ['zoom'])
-        self.assertIsNone(entries['T01/zoom/example.JPG']['revisada'])
+        self.assertTrue(entries[self.key]['conflicto_nombre_detection'])
+        self.assertEqual(entries['T01/detection/example.JPG']['estados'], ['detection'])
+        self.assertIsNone(entries['T01/detection/example.JPG']['revisada'])
 
     def test_batch_assignment_survives_archive_and_restore(self):
         batches = self.root / 'batches.json'
