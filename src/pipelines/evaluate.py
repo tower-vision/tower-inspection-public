@@ -1,0 +1,27 @@
+from pathlib import Path
+
+from ..models.factory import create_model
+
+
+def evaluate_model(
+    model_name: str,
+    weights: Path | str,
+    data: Path,
+    split: str,
+    imgsz: int,
+) -> dict[str, float]:
+    """
+    Evalúa un modelo con el conjunto de datos indicado.
+
+    Args:
+        model_name (str): Nombre del modelo de detección o segmentación.
+        weights (Path | str): Ruta o nombre de los pesos del modelo.
+        data (Path): Ruta al archivo de configuración del dataset YOLO.
+        split (str): Partición que se evaluará, por ejemplo, "val" o "test".
+        imgsz (int): Tamaño de entrada de las imágenes en píxeles.
+
+    Returns:
+        dict[str, float]: Métricas de precisión, recall, mAP50 y mAP50-95.
+    """
+    model = create_model(model_name, weights)
+    return model.evaluate(data=data, split=split, imgsz=imgsz)
