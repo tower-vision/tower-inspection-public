@@ -49,7 +49,6 @@ import math
 import os
 import shutil
 import sys
-import threading
 import time
 from pathlib import Path
 
@@ -114,45 +113,27 @@ def progress_bar(k: int, total: int, t0: float, label: str, width: int = 24) -> 
 
 
 class Heartbeat:
-    """Barra de progreso INDETERMINADA (animada) para etapas internas de COLMAP.
+    """Temporizador silencioso para etapas internas de COLMAP.
 
-    Son una sola llamada en C++ sin avance paso a paso, asi que no hay % real:
-    se muestra una barra que rebota + el tiempo transcurrido, para ver que la
-    etapa sigue viva y no se colgo. Se refresca cada ``interval`` segundos.
+    Esas etapas (features / matching / mapping) son una sola llamada en C++ sin
+    avance paso a paso, asi que no hay % real que mostrar. Para imprimir lo menos
+    posible no se anima nada: no imprime mientras corre y solo marca cuanto tardo
+    al terminar la etapa.
     """
 
     def __init__(self, label: str, interval: float = 0.5, width: int = 24) -> None:
         self.label = label
-        self.interval = interval
-        self.width = width
-        self._stop = threading.Event()
         self._t0 = time.time()
-        self._th: threading.Thread | None = None
 
     def __enter__(self) -> "Heartbeat":
-        self._th = threading.Thread(target=self._run, daemon=True)
-        self._th.start()
+        self._t0 = time.time()
         return self
 
-    def _run(self) -> None:
-        pos, direction, block = 0, 1, 4
-        while not self._stop.wait(self.interval):
-            el = time.time() - self._t0
-            cells = ["-"] * self.width
-            for b in range(block):
-                cells[min(max(pos + b, 0), self.width - 1)] = "#"
-            print(f"\r   [{''.join(cells)}] {el:4.0f}s  {self.label}   ",
-                  end="", flush=True)
-            pos += direction
-            if pos <= 0 or pos + block >= self.width:
-                direction *= -1
-
     def __exit__(self, *exc) -> None:
-        self._stop.set()
-        if self._th is not None:
-            self._th.join(timeout=1.0)
+        if exc and exc[0] is not None:
+            return
         el = time.time() - self._t0
-        print(f"\r   [{'#' * self.width}] {el:4.0f}s  {self.label}: listo".ljust(55))
+        print(f"   {self.label}: listo ({el:.0f}s)")
 
 
 # --------------------------------------------------------------------------- #
