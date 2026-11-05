@@ -86,6 +86,11 @@ class StoreTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.store.image_path(dict(file_name='../outside.png'))
 
+    def test_invalid_record_reports_line(self):
+        self.path.write_text(json.dumps(self.record) + '\n\nnull\n')
+        with self.assertRaisesRegex(ValueError, 'línea 3'):
+            self.store.read()
+
 
 if __name__ == '__main__':
     unittest.main()

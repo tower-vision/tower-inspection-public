@@ -122,7 +122,14 @@ class Store:
 
     def read(self):
         with self.metadata.open(encoding="utf-8") as stream:
-            rows = [json.loads(line) for line in stream if line.strip()]
+            rows = []
+            for line_number, line in enumerate(stream, 1):
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if not isinstance(row, dict) or "tower_id" not in row or "file_name" not in row:
+                    raise ValueError(f"Registro inválido en {self.metadata}, línea {line_number}: se esperaba un objeto con tower_id y file_name.")
+                rows.append(row)
         keys = [(r["tower_id"], r["file_name"]) for r in rows]
         if len(set(keys)) != len(keys):
             raise ValueError("El archivo tiene registros duplicados.")
