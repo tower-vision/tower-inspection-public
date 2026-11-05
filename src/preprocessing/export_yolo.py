@@ -2,6 +2,7 @@
 
 from pathlib import Path
 from shutil import copy2
+
 import yaml
 from tqdm import tqdm
 
@@ -72,7 +73,7 @@ def export_yolo(
                     height = box_height / image_height
 
                     lines.append(
-                        f"0 {center_x:.8f} {center_y:.8f} " f"{width:.8f} {height:.8f}\n"
+                        f"0 {center_x:.8f} {center_y:.8f} {width:.8f} {height:.8f}\n"
                     )
 
                 # Sin cajas, se crea un .txt vacío: negativa confirmada.

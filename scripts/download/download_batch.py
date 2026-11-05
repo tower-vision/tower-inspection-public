@@ -6,10 +6,10 @@ Conserva la estructura del dataset y omite los archivos ya existentes.
 
 Ejemplos:
     # Descargar las imagenes del lote 2
-    python scripts/download_lote.py --lote lote_2
+    python scripts/download/download_batch.py --lote lote_2
 
     # Elegir destino
-    python scripts/download_lote.py --lote lote_2 --output-dir data/raw
+    python scripts/download/download_batch.py --lote lote_2 --output-dir data/raw
 """
 
 import argparse

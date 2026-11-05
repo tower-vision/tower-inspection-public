@@ -9,10 +9,10 @@ Conserva la estructura del dataset y omite los archivos ya existentes.
 
 Ejemplos:
     # Las imágenes de detection del lote 1 (p. ej. las de un compañero)
-    python scripts/download_detection_lote.py --lote lote_1
+    python scripts/download/download_detection_batch.py --lote lote_1
 
     # Sólo ver cuántas son, sin descargar
-    python scripts/download_detection_lote.py --lote lote_1 --dry-run
+    python scripts/download/download_detection_batch.py --lote lote_1 --dry-run
 """
 
 import argparse
