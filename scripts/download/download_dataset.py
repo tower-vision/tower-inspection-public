@@ -5,13 +5,13 @@ destino, incluso si cambiaron en el repositorio.
 
 Ejemplo:
     # Descargar todo en data/raw
-    python scripts/download_dataset.py
+    python scripts/download/download_dataset.py
 
     # Elegir destino y descargar solo detection
-    python scripts/download_dataset.py --output-dir data/raw --include "*/detection/*"
+    python scripts/download/download_dataset.py --output-dir data/raw --include "*/detection/*"
 
     # Descargar solo panoramic
-    python scripts/download_dataset.py --include "*/panoramic/*"
+    python scripts/download/download_dataset.py --include "*/panoramic/*"
 """
 
 import argparse
