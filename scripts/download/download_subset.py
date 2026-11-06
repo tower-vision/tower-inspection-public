@@ -11,10 +11,10 @@ dataset es privado.
 
 Ejemplo:
     # 1 de cada 5 panoramicas de T02 (~83 imagenes de 417) en data/raw
-    python scripts/download_subset.py --folder T02/panoramic --step 5
+    python scripts/download/download_subset.py --folder T02/panoramic --step 5
 
     # 1 de cada 10, a otro destino
-    python scripts/download_subset.py --folder T02/panoramic --step 10 --output-dir data/raw
+    python scripts/download/download_subset.py --folder T02/panoramic --step 10 --output-dir data/raw
 """
 
 import argparse

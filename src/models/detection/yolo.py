@@ -61,6 +61,6 @@ class YOLODetector(BaseDetector):
             "map50": float(metrics.box.map50),
             "map50_95": float(metrics.box.map),
         }
-        
+
     def save_weights(self, destination: Path | str, name: str) -> None:
         self.model.save(Path(destination) / name)

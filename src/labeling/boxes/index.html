@@ -30,7 +30,7 @@ if(location.protocol==='file:'){
  const title=document.createElement('h1');title.textContent='Abrí el visor desde el servidor local';
  const explanation=document.createElement('p');explanation.textContent='Este archivo HTML necesita el servidor para cargar las imágenes, los lotes y guardar las etiquetas.';
  const instruction=document.createElement('p');instruction.textContent='Desde la carpeta del proyecto, ejecutá:';
- const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/server.py';command.style.cssText='padding:14px;background:#080d12;white-space:pre-wrap';
+ const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/boxes/server.py';command.style.cssText='padding:14px;background:#080d12;white-space:pre-wrap';
  const link=document.createElement('a');link.href='http://127.0.0.1:8765';link.textContent='Abrir el etiquetador en http://127.0.0.1:8765';link.style.color='#23cfff';
  panel.append(title,explanation,instruction,command,link);document.body.append(panel);
 }else{
@@ -74,8 +74,9 @@ async function flush(){
  }})();
  try{await saving}finally{saving=null}
 }
-function progress(){const batch=rows.filter(x=>x.assigned_reviewer===activeReviewer);const reviewed=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${reviewed} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote';}
-function indices(){return rows.flatMap((x,i)=>x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
+function visible(x){return x.record.tower_id!=='T06'}
+function progress(){const batch=rows.filter(x=>visible(x)&&x.assigned_reviewer===activeReviewer);const reviewed=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${reviewed} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote';}
+function indices(){return rows.flatMap((x,i)=>visible(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
 function populate(){const matches=indices();$('images').replaceChildren();for(const i of matches){const option=document.createElement('option');option.value=i;option.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`;$('images').append(option)}$('images').value=index;$('prev').disabled=!matches.length||matches.indexOf(index)<=0;$('next').disabled=!matches.length||matches.indexOf(index)>=matches.length-1}
 async function go(next){
  if(navigating)return; navigating=true;$('reviewer').disabled=true;
@@ -137,7 +138,7 @@ $('prev').onclick=()=>{const a=indices();go(a[a.indexOf(index)-1]??index)};
 $('next').onclick=()=>{const a=indices();go(a[a.indexOf(index)+1]??index)};
 for(const id of ['tower','filter'])$(id).onchange=async()=>{try{await flush();const matches=indices();populate();if(matches.length)go(matches.includes(index)?index:matches[0]);else {clearImage();message('No hay imágenes con este filtro.')}}catch(e){message(e.message,true)}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const tower of [...new Set(rows.map(x=>x.record.tower_id))]){const option=document.createElement('option');option.value=tower;option.textContent=tower;$('tower').append(option)}progress();const matches=indices();populate();if(matches.length)await go(matches.find(i=>rows[i].record.status==='pending')??matches[0]);else message(rows.length?'Seleccioná Cata, Patru o Mathi para abrir su lote.':'El archivo no contiene imágenes.')}catch(e){message(e.message,true)}})();
+(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const tower of [...new Set(rows.filter(visible).map(x=>x.record.tower_id))]){const option=document.createElement('option');option.value=tower;option.textContent=tower;$('tower').append(option)}progress();const matches=indices();populate();if(matches.length)await go(matches.find(i=>rows[i].record.status==='pending')??matches[0]);else message(rows.some(visible)?'Seleccioná Cata, Patru o Mathi para abrir su lote.':'No hay imágenes para etiquetar.')}catch(e){message(e.message,true)}})();
 }
 </script>
 </html>

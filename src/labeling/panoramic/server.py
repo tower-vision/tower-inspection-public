@@ -35,7 +35,7 @@ class Store:
                 or not p.parts[0].startswith('T') or p.suffix.lower() not in EXTENSIONS
                 or any(part in ('.', '..') for part in p.parts) or p.is_absolute()):
             raise ValueError('Ruta de imagen inválida')
-        paths = [self.images / p, self.images / p.parts[0] / 'zoom' / p.name, self.archive / p]
+        paths = [self.images / p, self.images / p.parts[0] / 'detection' / p.name, self.archive / p]
         for path in paths:
             if not path.resolve().is_relative_to(self.images):
                 raise ValueError('Ruta fuera del dataset')
@@ -84,7 +84,7 @@ class Store:
                             keys.add(key)
             rows = []
             for key in sorted(keys):
-                source, zoom, archived = self.paths(key)
+                source, detection, archived = self.paths(key)
                 suggestion = suggestions.get(key)
                 outdated = False
                 if isinstance(suggestion, dict) and ('source_bytes' in suggestion or 'source_mtime_ns' in suggestion):
@@ -105,7 +105,7 @@ class Store:
                                   'confidence': suggestion.get('confidence', '')}
                 rows.append({'path': key, 'tower': PurePosixPath(key).parts[0],
                              'archived': archived.is_file(), 'in_panoramic': source.is_file(),
-                             'zoom_exists': zoom.is_file(), 'reviewed': bool(self.reviewed.get(key)),
+                             'detection_exists': detection.is_file(), 'reviewed': bool(self.reviewed.get(key)),
                              'suggestion': suggestion, 'suggestion_outdated': outdated,
                              'batch': assignments.get(key)})
             return rows
@@ -125,15 +125,15 @@ class Store:
             if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
 
-    def matching_zoom(self, key, source, zoom):
+    def matching_detection(self, key, source, detection):
         """Compare same-named files, reusing results only while both stats match."""
-        a, b = source.stat(), zoom.stat()
+        a, b = source.stat(), detection.stat()
         fingerprint = (a.st_size, a.st_mtime_ns, b.st_size, b.st_mtime_ns)
         cached = self.same_cache.get(key)
         if cached and cached[0] == fingerprint:
             return cached[1]
-        matched = source.samefile(zoom) or self.same(source, zoom)
-        after_a, after_b = source.stat(), zoom.stat()
+        matched = source.samefile(detection) or self.same(source, detection)
+        after_a, after_b = source.stat(), detection.stat()
         if fingerprint != (after_a.st_size, after_a.st_mtime_ns, after_b.st_size, after_b.st_mtime_ns):
             raise ValueError(f'Los archivos cambiaron durante la comparación: {key}')
         self.same_cache[key] = (fingerprint, matched)
@@ -145,10 +145,10 @@ class Store:
             return
         with self.lock:
             entries = {}
-            matched_zoom = set()
+            matched_detection = set()
             for row in self.list():
                 key = row['path']
-                source, zoom, archived = self.paths(key)
+                source, detection, archived = self.paths(key)
                 paths = {}
                 states = []
                 if row['in_panoramic']:
@@ -160,17 +160,17 @@ class Store:
                         states.append('eliminada')
                 original = source if row['in_panoramic'] else archived
                 conflict = False
-                if row['zoom_exists']:
-                    if self.matching_zoom(key, original, zoom):
-                        paths['zoom'] = zoom.relative_to(self.images).as_posix()
-                        states.append('zoom')
-                        matched_zoom.add(paths['zoom'])
+                if row['detection_exists']:
+                    if self.matching_detection(key, original, detection):
+                        paths['detection'] = detection.relative_to(self.images).as_posix()
+                        states.append('detection')
+                        matched_detection.add(paths['detection'])
                     else:
                         conflict = True
                 entries[key] = {'torre': row['tower'], 'estados': states,
                                 'archivos': paths, 'revisada': row['reviewed'],
-                                'conflicto_nombre_zoom': conflict}
-            for directory in sorted(self.images.glob('T*/zoom')):
+                                'conflicto_nombre_detection': conflict}
+            for directory in sorted(self.images.glob('T*/detection')):
                 if not directory.is_dir():
                     continue
                 for path in sorted(directory.iterdir()):
@@ -180,10 +180,10 @@ class Store:
                     if not resolved.is_relative_to(self.images):
                         raise ValueError('Ruta fuera del dataset')
                     relative = path.relative_to(self.images).as_posix()
-                    if relative not in matched_zoom:
-                        entries[relative] = {'torre': directory.parent.name, 'estados': ['zoom'],
-                                             'archivos': {'zoom': relative}, 'revisada': None,
-                                             'conflicto_nombre_zoom': False}
+                    if relative not in matched_detection:
+                        entries[relative] = {'torre': directory.parent.name, 'estados': ['detection'],
+                                             'archivos': {'detection': relative}, 'revisada': None,
+                                             'conflicto_nombre_detection': False}
             self.inventory.parent.mkdir(parents=True, exist_ok=True)
             temporary = None
             try:
@@ -200,22 +200,22 @@ class Store:
 
     def action(self, key, action):
         with self.lock:
-            source, zoom, archived = self.paths(key)
+            source, detection, archived = self.paths(key)
             if action == 'copy':
                 if not source.is_file():
                     raise ValueError('La imagen ya no está en panoramic')
-                zoom.parent.mkdir(parents=True, exist_ok=True)
-                if zoom.exists():
-                    if not zoom.is_file() or not self.same(source, zoom):
-                        raise ValueError('Ya existe otra imagen con ese nombre en zoom; no se sobrescribió')
+                detection.parent.mkdir(parents=True, exist_ok=True)
+                if detection.exists():
+                    if not detection.is_file() or not self.same(source, detection):
+                        raise ValueError('Ya existe otra imagen con ese nombre en detection; no se sobrescribió')
                 else:
                     temp = None
                     try:
-                        with tempfile.NamedTemporaryFile(dir=zoom.parent, delete=False) as f:
+                        with tempfile.NamedTemporaryFile(dir=detection.parent, delete=False) as f:
                             temp = Path(f.name)
                         shutil.copy2(source, temp)
                         # link fails if a destination appeared during the copy.
-                        os.link(temp, zoom)
+                        os.link(temp, detection)
                     finally:
                         if temp and temp.exists():
                             temp.unlink()
@@ -304,10 +304,10 @@ def make_handler(store):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--images', type=Path, default=ROOT / 'data/raw')
-    parser.add_argument('--state', type=Path, default=ROOT / 'artifacts/panoramic_review.json')
-    parser.add_argument('--suggestions', type=Path, default=ROOT / 'artifacts/panoramic_suggestions.json')
-    parser.add_argument('--inventory', type=Path, default=ROOT / 'artifacts/panoramic_inventory.json')
-    parser.add_argument('--batches', type=Path, default=ROOT / 'artifacts/panoramic_batches.json')
+    parser.add_argument('--state', type=Path, default=ROOT / 'artifacts/panoramic/panoramic_review.json')
+    parser.add_argument('--suggestions', type=Path, default=ROOT / 'artifacts/panoramic/panoramic_suggestions.json')
+    parser.add_argument('--inventory', type=Path, default=ROOT / 'artifacts/panoramic/panoramic_inventory.json')
+    parser.add_argument('--batches', type=Path, default=ROOT / 'artifacts/panoramic/panoramic_batches.json')
     parser.add_argument('--port', type=int, default=8766)
     args = parser.parse_args()
     if not args.images.is_dir():

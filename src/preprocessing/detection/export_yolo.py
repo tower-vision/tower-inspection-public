@@ -1,12 +1,13 @@
-"""Exportación de imágenes revisadas y anotaciones al formato YOLO."""
+"""Exportación de imágenes y anotaciones al formato YOLO."""
 
 from pathlib import Path
 from shutil import copy2
+
 import yaml
 from tqdm import tqdm
 
 from .split import split_data
-from .validate import validate_metadata
+from ..validate import validate_metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -34,12 +35,7 @@ def export_yolo(
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # Una sola barra cuenta las imágenes revisadas de todos los splits.
-    total = sum(
-        record["status"] == "reviewed"
-        for records in splits.values()
-        for record in records
-    )
+    total = sum(len(records) for records in splits.values())
     with tqdm(total=total, desc="Exportando imágenes", unit="imagen") as progress:
         for split_name, records in splits.items():
             images_output = output_dir / "images" / split_name
@@ -48,9 +44,6 @@ def export_yolo(
             labels_output.mkdir(parents=True)
 
             for record in records:
-                if record["status"] != "reviewed":
-                    continue
-
                 # Conservar las subcarpetas de file_name.
                 relative_path = Path(record["file_name"])
                 image_path = images_output / relative_path
@@ -72,10 +65,10 @@ def export_yolo(
                     height = box_height / image_height
 
                     lines.append(
-                        f"0 {center_x:.8f} {center_y:.8f} " f"{width:.8f} {height:.8f}\n"
+                        f"0 {center_x:.8f} {center_y:.8f} {width:.8f} {height:.8f}\n"
                     )
 
-                # Sin cajas, se crea un .txt vacío: negativa confirmada.
+                # Sin cajas, se crea un .txt vacío.
                 label_path.write_text("".join(lines), encoding="utf-8")
                 progress.update(1)
 
