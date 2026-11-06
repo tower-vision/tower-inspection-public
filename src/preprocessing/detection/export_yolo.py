@@ -7,7 +7,7 @@ import yaml
 from tqdm import tqdm
 
 from .split import split_data
-from ..validate import validate_metadata
+from .validate import validate_metadata
 
 ROOT = Path(__file__).resolve().parents[2]
 

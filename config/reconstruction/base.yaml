@@ -1,0 +1,14 @@
+# Ejecutar desde la raíz del repositorio. Son fotos perspectivas originales.
+# Para combinar entradas, agregar data/raw/T02/detection a la lista.
+image_dirs:
+  - data/raw/T02/panoramic
+output_dir: artifacts/reconstruction/T02_panoramic
+# Selecciona las primeras N fotos únicas por nombre; null usa todas.
+max_images: null
+# Exhaustivo compara todos los pares. Secuencial requiere nombres en orden de toma.
+matcher: exhaustive
+# Solo limita la escala de extracción SIFT; las copias conservan tamaño y EXIF.
+max_image_size: 2400
+max_num_features: 8192
+num_threads: 4
+sequential_overlap: 10
