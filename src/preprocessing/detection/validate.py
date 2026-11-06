@@ -8,9 +8,6 @@ from PIL import Image
 from tqdm import tqdm
 
 ROOT = Path(__file__).resolve().parents[2]
-STATUSES = ("pending", "needs_review", "reviewed")
-
-
 def validate_metadata(metadata_path: str, images_dir: str):
     """Valida un JSONL y las imágenes referenciadas por sus registros.
 
@@ -25,8 +22,7 @@ def validate_metadata(metadata_path: str, images_dir: str):
         vacío, el error usa ``line=None``. Las líneas con JSON inválido cuentan
         como registros inválidos; las líneas vacías se ignoran.
 
-    Se comprueban todos los estados, sin seleccionar particiones ni descartar
-    negativas confirmadas (``reviewed`` con cero cajas). Las imágenes se
+    No se seleccionan particiones ni se descartan registros. Las imágenes se
     decodifican completas, sin aplicar orientación EXIF: las cajas usan la
     matriz original de píxeles. No se corrigen rutas, dimensiones ni cajas.
 
@@ -83,14 +79,9 @@ def validate_metadata(metadata_path: str, images_dir: str):
             tower_id = record.get("tower_id")
             if not isinstance(tower_id, str) or not tower_id.strip():
                 error("tower_id", "Debe ser un texto no vacío.")
-            status = record.get("status")
-            if status not in STATUSES:
-                error("status", f"Debe ser uno de: {', '.join(STATUSES)}.")
             note = record.get("note", "")
             if not isinstance(note, str):
                 error("note", "Debe ser un texto.")
-            elif status == "needs_review" and not note.strip():
-                error("note", "Una imagen con needs_review debe tener una nota.")
 
             dimensions = []
             for field in ("width", "height"):

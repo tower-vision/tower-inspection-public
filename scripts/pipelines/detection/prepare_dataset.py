@@ -1,4 +1,4 @@
-r"""Prepara un dataset YOLO a partir de las imágenes y anotaciones revisadas.
+r"""Prepara un dataset YOLO a partir de las imágenes y anotaciones.
 
 Desde la raíz del repositorio, con las dependencias instaladas y las imágenes
 descargadas, ejecutar:
@@ -16,21 +16,21 @@ data/raw/ y escribe el resultado en data/processed/yolo/. Para usar otras rutas:
 raíz de las imágenes; y --output, la carpeta de salida, que debe ser nueva o
 estar vacía. Las rutas relativas se resuelven desde el directorio de ejecución.
 
-El script valida todo el inventario y exporta solo registros con estado reviewed,
-incluidas las negativas confirmadas. Distribuye las imágenes por torre: T01,
+El script valida todo el inventario y exporta los registros de las torres
+incluidas sin filtrar por estado de revisión. Distribuye las imágenes por torre: T01,
 T03 y T04 para train; T05 para val; T02 para test. T06 queda fuera. El reparto
 puede modificarse en config/dataset.py (SPLIT_TOWERS).
 
 La salida contiene las imágenes en images/, las etiquetas YOLO en labels/ y la
 configuración data.yaml. Cada imagen tiene una etiqueta .txt con sus cajas; si
-es una negativa confirmada, el archivo está vacío. La ruta de data.yaml se
+no tiene cajas, el archivo está vacío. La ruta de data.yaml se
 imprime al terminar. Para consultar los argumentos, ejecutar con --help.
 """
 
 import argparse
 from pathlib import Path
 
-from ...src.pipelines.prepare_dataset import prepare_dataset
+from ....src.pipelines.prepare_dataset import prepare_dataset
 
 ROOT = Path(__file__).resolve().parents[2]
 

@@ -2,7 +2,7 @@ from pathlib import Path
 
 from config.dataset import SPLIT_TOWERS
 from src.data.huggingface import download_dataset
-from src.preprocessing import export_yolo
+from preprocessing.detection import export_yolo
 
 
 def prepare_dataset(
@@ -14,7 +14,7 @@ def prepare_dataset(
     revision: str | None = None,
 ) -> Path:
     """
-    Exporta las imágenes revisadas y sus anotaciones al formato YOLO.
+    Exporta las imágenes y sus anotaciones al formato YOLO.
 
     Distribuye las imágenes en train, val y test según las torres definidas
     en ``config/dataset.py``. La carpeta de salida debe ser nueva o estar vacía.
