@@ -2,6 +2,7 @@
 # Para combinar entradas, agregar data/raw/T02/detection a la lista.
 image_dirs:
   - data/raw/T02/panoramic
+  - data/raw/T02/detection
 output_dir: artifacts/reconstruction/T02_panoramic
 # Selecciona las primeras N fotos únicas por nombre; null usa todas.
 max_images: null
