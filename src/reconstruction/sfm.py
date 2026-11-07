@@ -2,6 +2,7 @@
 
 from collections.abc import Iterator
 from contextlib import contextmanager
+import json
 from pathlib import Path
 from typing import Any
 
@@ -127,13 +128,27 @@ def incremental_mapping(
     )
 
 
+def camera_metadata(model: pycolmap.Reconstruction) -> dict[str, Any]:
+    """Obtiene posiciones y eje superior promedio de todas las tomas registradas."""
+    image_ids = sorted(model.reg_image_ids())
+    if not image_ids:
+        raise ValueError("El modelo no tiene posiciones de cámaras registradas.")
+    positions = [model.image(i).projection_center().tolist() for i in image_ids]
+    up = [0.0, 0.0, 0.0]
+    for image_id in image_ids:
+        rotation = model.image(image_id).cam_from_world().rotation.matrix()
+        for axis in range(3):
+            up[axis] -= float(rotation[1, axis]) / len(image_ids)
+    return {"positions": positions, "up": up}
+
+
 def export_models(
     models: dict[int, pycolmap.Reconstruction],
     sparse_dir: Path,
     ply_path: Path,
     num_input_images: int,
 ) -> dict[str, Any]:
-    """Conserva los submodelos y exporta a PLY el de más imágenes registradas."""
+    """Conserva los submodelos y exporta la nube principal junto con sus cámaras."""
     summaries = []
     registered_names: set[str] = set()
     for model_id, model in sorted(models.items()):
@@ -157,6 +172,10 @@ def export_models(
         )
     best_id = max(models, key=lambda i: (models[i].num_reg_images(), -i))
     models[best_id].export_PLY(ply_path)
+    ply_path.with_name("cameras.json").write_text(
+        json.dumps(camera_metadata(models[best_id]), indent=2, allow_nan=False) + "\n",
+        encoding="utf-8",
+    )
     return {
         "num_submodels": len(models),
         "fragmented": len(models) > 1,

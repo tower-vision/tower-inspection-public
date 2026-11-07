@@ -1,10 +1,10 @@
-"""Selección y copia de fotografías originales sin recodificación."""
+"""Selección y enlace de fotografías originales sin recodificación."""
 
 import hashlib
 import logging
 import re
+from os.path import relpath
 from pathlib import Path
-from shutil import copy2
 from typing import Any
 
 from PIL import Image, UnidentifiedImageError
@@ -17,11 +17,12 @@ DERIVED_PREFIXES = ("camera_crop__", "video_frame__", "crop__", "mask__")
 def prepare_images(
     image_dirs: list[Path], images_dir: Path, max_images: int | None = None
 ) -> dict[str, Any]:
-    """Copia fotos únicas en orden de nombre y devuelve su inventario y descartes.
+    """Enlaza fotos únicas por nombre y devuelve su inventario y descartes.
 
     Deduplica por SHA-256 de los archivos completos, incluso entre carpetas.
     Los prefijos conocidos de derivados y las carpetas de recortes se excluyen.
     El límite se aplica después de validar y deduplicar; no busca casi duplicados.
+    Los enlaces son relativos; los originales deben permanecer en su ubicación.
     """
     if max_images is not None and (type(max_images) is not int or max_images < 1):
         raise ValueError("max_images debe ser un entero positivo o null.")
@@ -99,7 +100,7 @@ def prepare_images(
         source = Path(photo["source"])
         # El índice evita colisiones incluso en sistemas sin distinción de mayúsculas.
         photo["name"] = f"{index:06d}__{source.name}"
-        copy2(source, images_dir / photo["name"])
+        (images_dir / photo["name"]).symlink_to(relpath(source, start=images_dir))
 
     return {
         "num_candidates": len(candidates),

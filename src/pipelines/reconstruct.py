@@ -115,6 +115,7 @@ def reconstruct(
                 "database": str(database_path),
                 "sparse": str(sparse_dir),
                 "ply": str(ply_path),
+                "cameras": str(output_dir / "cameras.json"),
                 "summary": str(summary_path),
             },
         }

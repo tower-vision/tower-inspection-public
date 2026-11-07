@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Tower · Visor 3D</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23141b21'/%3E%3Cpath d='M8 25 16 6 24 25M11 19h10M13 13h6' fill='none' stroke='%23b9ed94' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <header class="brand">
+      <span class="brand-mark" aria-hidden="true">⌁</span>
+      <div><strong>TOWER<span class="brand-divider">/</span>VIEWER</strong><small>RECONSTRUCCIÓN ESPACIAL</small></div>
+      <span class="local-badge">LOCAL</span>
+    </header>
+
+    <section class="panel source-panel">
+      <div class="section-heading"><span class="step">01</span><h2>Reconstrucción</h2></div>
+      <label for="reconstruction">Elegí una corrida</label>
+      <div class="select-wrap"><select id="reconstruction"><option value="">Cargando archivos…</option></select></div>
+      <div class="file-actions">
+        <button id="open-ply" class="button primary" type="button"><span aria-hidden="true">↥</span> Abrir .ply</button>
+        <button id="open-cameras" class="button secondary" type="button" title="Cargar poses de las cámaras">Cámaras…</button>
+      </div>
+      <input id="ply-file" type="file" accept=".ply" hidden>
+      <input id="camera-file" type="file" accept=".bin,.txt,.json" hidden>
+      <p class="hint">También podés arrastrar un .ply al visor.<br>Los archivos externos se abren en tu navegador.</p>
+    </section>
+
+    <section class="panel">
+      <div class="section-heading"><span class="step">02</span><h2>Recorte esférico</h2><label class="switch"><input id="clip" type="checkbox" disabled aria-label="Activar recorte esférico"><span></span></label></div>
+      <p class="description">Conservá solo los puntos dentro de una esfera centrada en las cámaras.</p>
+      <div class="radius-heading"><label for="radius">Radio</label><div><input id="radius-value" type="number" min="0" step="any" disabled aria-label="Radio de la esfera"><span>u.</span></div></div>
+      <input id="radius" type="range" min="0" max="1000" value="1000" disabled aria-label="Ajustar radio de recorte">
+      <div class="range-labels"><span>Cerca del centro</span><span>Toda la nube</span></div>
+      <div class="retained"><div><span>Puntos visibles</span><strong id="visible-count">—</strong></div><span id="retained-percent" class="percent">—</span></div>
+      <div class="retained-track"><div id="retained-fill"></div></div>
+      <label class="check-row"><input id="sphere" type="checkbox" checked disabled><span>Mostrar límite de la esfera</span></label>
+      <button id="restore" class="text-button" type="button" disabled>Restablecer nube completa <span aria-hidden="true">↗</span></button>
+    </section>
+
+    <section class="panel appearance-panel">
+      <div class="section-heading"><span class="step">03</span><h2>Visualización</h2></div>
+      <div class="inline-control"><label for="point-size">Tamaño del punto</label><output id="point-size-label">2 px</output></div>
+      <input id="point-size" type="range" min="1" max="5" step="0.25" value="2" aria-label="Tamaño del punto">
+      <label class="check-row"><input id="show-cameras" type="checkbox" checked><span>Posiciones de las cámaras</span><i class="legend-dot cameras-dot"></i></label>
+      <label class="check-row"><input id="show-center" type="checkbox" checked><span>Centroide de las cámaras</span><i class="legend-dot center-dot"></i></label>
+      <button id="fit" class="button secondary full" type="button" disabled>Encuadrar puntos visibles <span aria-hidden="true">⌘</span></button>
+    </section>
+
+    <footer class="sidebar-footer"><span class="status-dot"></span><span>Vista local · escala de SfM, sin metros</span></footer>
+  </aside>
+
+  <main id="viewport" class="viewport" aria-label="Visor de la nube de puntos">
+    <canvas id="scene" tabindex="0" aria-label="Nube 3D. Arrastrá para rotar, usá la rueda para acercar y Shift más arrastrar para desplazar."></canvas>
+    <header class="viewport-header">
+      <div><p class="eyebrow">NUBE DE PUNTOS</p><h1 id="file-title">Tu reconstrucción, en 3D.</h1><p id="file-subtitle">Elegí una corrida o abrí un archivo PLY.</p></div>
+      <div class="performance" title="FPS mientras interactuás; la vista en reposo no se redibuja"><span class="status-dot"></span><span id="fps">En reposo</span></div>
+    </header>
+    <div id="empty" class="empty-state"><div class="empty-orbit" aria-hidden="true"><span></span><i></i></div><h2>Un nuevo punto de vista.</h2><p>Abrí una nube de puntos para explorar la reconstrucción.</p></div>
+    <div id="loading" class="loading" hidden><span class="spinner"></span><span id="loading-label">Cargando reconstrucción…</span></div>
+    <div id="message" class="message" role="status" hidden></div>
+    <div class="viewport-bottom">
+      <div class="centroid-card"><span class="cross-icon" aria-hidden="true">⊕</span><div><span class="eyebrow">CENTRO DE LAS CÁMARAS</span><strong id="centroid">Sin poses cargadas</strong><small id="camera-count">El recorte necesita las posiciones de las cámaras.</small></div></div>
+      <div class="navigation-hint"><span>Arrastrar <b>rotar</b></span><span>Rueda <b>zoom</b></span><span>Shift + arrastrar <b>desplazar</b></span><button id="reset-view" type="button" title="Restablecer vista">↺</button></div>
+    </div>
+    <div id="drop-overlay" class="drop-overlay" hidden>Soltá tu archivo .ply</div>
+  </main>
+</body>
+</html>

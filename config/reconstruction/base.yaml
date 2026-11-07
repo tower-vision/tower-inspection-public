@@ -7,7 +7,7 @@ output_dir: artifacts/reconstruction/T02_panoramic
 max_images: null
 # Exhaustivo compara todos los pares. Secuencial requiere nombres en orden de toma.
 matcher: exhaustive
-# Solo limita la escala de extracción SIFT; las copias conservan tamaño y EXIF.
+# Solo limita la escala de extracción SIFT; los originales se enlazan sin cambios.
 max_image_size: 2400
 max_num_features: 8192
 num_threads: 4
