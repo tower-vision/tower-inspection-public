@@ -23,7 +23,6 @@ def quiet_colmap_logs() -> Iterator[None]:
 def extract_features(
     database_path: Path,
     images_dir: Path,
-    *,
     max_image_size: int,
     max_num_features: int,
     num_threads: int,
@@ -79,7 +78,7 @@ def extract_features(
 
 
 def match_features(
-    database_path: Path, *, matcher: str, num_threads: int, sequential_overlap: int
+    database_path: Path, matcher: str, num_threads: int, sequential_overlap: int
 ) -> None:
     """Empareja y verifica geometría en CPU con un matcher nativo de COLMAP."""
     matching = pycolmap.FeatureMatchingOptions()
@@ -106,7 +105,7 @@ def match_features(
 
 
 def incremental_mapping(
-    database_path: Path, images_dir: Path, sparse_dir: Path, *, num_threads: int
+    database_path: Path, images_dir: Path, sparse_dir: Path, num_threads: int
 ) -> dict[int, pycolmap.Reconstruction]:
     """Reconstruye todos los submodelos y refina focal y distorsión sin usar GPS."""
     options = pycolmap.IncrementalPipelineOptions()

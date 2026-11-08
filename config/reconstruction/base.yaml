@@ -1,5 +1,4 @@
-# Ejecutar desde la raíz del repositorio. Son fotos perspectivas originales.
-# Para combinar entradas, agregar data/raw/T02/detection a la lista.
+# Ejecutar desde la raíz del repositorio.
 image_dirs:
   - data/raw/T02/panoramic
   - data/raw/T02/detection

@@ -29,7 +29,6 @@ def _write_json(path: Path, data: dict[str, Any]) -> None:
 def reconstruct(
     image_dirs: list[Path | str],
     output_dir: Path | str,
-    *,
     max_images: int | None = None,
     matcher: str = "exhaustive",
     max_image_size: int = 2400,

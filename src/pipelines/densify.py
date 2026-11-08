@@ -13,7 +13,6 @@ from src.reconstruction.dense import clean_cloud, densify, poisson_mesh
 def densify_reconstruction(
     input_path: Path | str,
     output_dir: Path | str,
-    *,
     max_image_size: int = 2400,
     voxel_size: float = 0.0,
     poisson_depth: int = 10,

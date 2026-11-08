@@ -10,7 +10,7 @@ from PIL import Image
 BOX_COLOR = "deepskyblue"
 
 
-def show_labels(image_path, labels_path, *, figsize=(12, 9), show=True):
+def show_labels(image_path, labels_path, figsize=(12, 9), show=True):
     """Grafica una imagen con todas sus cajas del JSONL indicado.
 
     Args:

@@ -19,7 +19,7 @@ def _colmap(command: str, **options: object) -> None:
 
 
 def densify(
-    sparse_dir: Path, images_dir: Path, workspace_dir: Path, *, max_image_size: int
+    sparse_dir: Path, images_dir: Path, workspace_dir: Path, max_image_size: int
 ) -> Path:
     """Corre undistort, PatchMatch (GPU) y fusión; devuelve la nube fused.ply.
 
@@ -41,7 +41,6 @@ def densify(
 
 def clean_cloud(
     cloud: o3d.geometry.PointCloud,
-    *,
     voxel_size: float,
     nb_neighbors: int = 20,
     std_ratio: float = 2.0,
@@ -54,7 +53,7 @@ def clean_cloud(
 
 
 def poisson_mesh(
-    cloud: o3d.geometry.PointCloud, *, depth: int, density_quantile: float
+    cloud: o3d.geometry.PointCloud, depth: int, density_quantile: float
 ) -> o3d.geometry.TriangleMesh:
     """Malla Poisson y descarte de la superficie inventada en zonas sin puntos.
 
