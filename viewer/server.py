@@ -1,4 +1,14 @@
-"""Sirve el visor local y las poses de las reconstrucciones de COLMAP."""
+"""Sirve el visor local y las poses de las reconstrucciones de COLMAP.
+
+Desde la raíz del proyecto, iniciar con::
+
+    .venv/bin/python -m viewer.server
+
+Luego abrir http://127.0.0.1:8767 en el navegador. Por defecto, las
+reconstrucciones se buscan en artifacts/reconstruction. Se puede cambiar
+la carpeta con --root /ruta/a/reconstrucciones y el puerto con --port 8768.
+Para detener el servidor, presionar Ctrl+C.
+"""
 
 import argparse
 import json

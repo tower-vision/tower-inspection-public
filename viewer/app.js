@@ -6,7 +6,7 @@ const $ = id => document.getElementById(id);
 const number = value => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 0 }).format(value);
 const decimal = value => new Intl.NumberFormat('es-AR', { maximumFractionDigits: 3 }).format(value);
 let viewer, cloud = null, positions = [], currentName = '', currentSubtitle = '', radius = 0, loadSequence = 0;
-let frameTimes = [], lastFrame = 0, idleTimer;
+let frameTimes = [], lastFrame = 0, idleTimer, loading = false;
 
 function frame(time) {
   if (lastFrame && time - lastFrame < 250) frameTimes.push(time - lastFrame);
@@ -20,9 +20,55 @@ function frame(time) {
 
 function message(text = '') { $('message').textContent = text; $('message').hidden = !text; }
 function busy(value, text = 'Cargando reconstrucción…') {
+  loading = value;
+  if (value) selectCenter(false);
   $('loading').hidden = !value; $('loading-label').textContent = text;
   $('open-cameras').disabled = value;
+  $('pick-center').disabled = value || !cloud || positions.length > 0;
+  for (const id of ['navigate-rotate', 'navigate-pan', 'reset-view']) $(id).disabled = value || !cloud;
   $('viewport').setAttribute('aria-busy', String(value));
+}
+
+function selectCenter(enabled) {
+  viewer.cancelNavigation?.();
+  viewer.selectingCenter = enabled;
+  $('scene').classList.toggle('picking-center', enabled);
+  $('pick-center').setAttribute('aria-pressed', String(enabled));
+  $('pick-center').textContent = enabled ? 'Cancelar selección' : viewer.hasCenter && !positions.length ? 'Cambiar centro con el mouse' : 'Elegir centro con el mouse';
+  $('pick-center-hint').hidden = !enabled;
+  updateNavigation();
+  if (enabled) { message(); $('scene').focus(); }
+}
+
+function updateNavigation(active = false, mode = viewer.navigationMode) {
+  const pan = mode === 'pan';
+  $('navigate-rotate').setAttribute('aria-pressed', String(viewer.navigationMode !== 'pan'));
+  $('navigate-pan').setAttribute('aria-pressed', String(viewer.navigationMode === 'pan'));
+  $('scene').classList.toggle('mode-pan', pan);
+  $('scene').classList.toggle('is-dragging', active);
+  $('navigation-controls').classList.toggle('is-dragging', active);
+  const help = active
+    ? pan ? 'Desplazando: la nube sigue el mouse. Soltá para terminar.' : 'Rotando alrededor del centro. ↔ giro · ↕ inclinación. Soltá para terminar.'
+    : viewer.selectingCenter ? `Clic en un punto: elegir centro. Arrastrar: ${pan ? 'desplazar' : 'rotar'}. Esc: cancelar.`
+    : pan ? 'Arrastrá para mover la nube hacia donde llevás el mouse.' : 'Arrastrá para girar alrededor del centro. ↔ giro · ↕ inclinación.';
+  if ($('navigation-help').textContent !== help) $('navigation-help').textContent = help;
+}
+
+/** Sin poses, un centro elegido en la nube habilita los mismos controles de recorte. */
+function updateCenterControls() {
+  selectCenter(false);
+  radius = viewer.maxRadius;
+  $('clip').checked = false;
+  for (const id of ['clip', 'sphere', 'restore']) $(id).disabled = !viewer.hasCenter;
+  $('pick-center').hidden = positions.length > 0;
+  $('pick-center').disabled = loading || !cloud || positions.length > 0;
+  $('radius').value = 1000;
+  $('radius-value').value = Number(radius.toPrecision(7));
+  $('radius-value').max = radius;
+  $('center-title').textContent = positions.length ? 'CENTRO DE LAS CÁMARAS' : 'CENTRO DE RECORTE';
+  $('centroid').textContent = viewer.hasCenter ? viewer.center.map(value => decimal(value)).join('  /  ') : 'Sin centro seleccionado';
+  $('camera-count').textContent = positions.length ? `Promedio de ${number(positions.length)} posiciones registradas`
+    : viewer.hasCenter ? 'Centro elegido manualmente en la nube' : 'Elegí un centro con el mouse para habilitar el recorte.';
 }
 async function requestJSON(url) {
   const response = await fetch(url);
@@ -34,26 +80,19 @@ async function requestJSON(url) {
 /** Reinicia el recorte al cambiar de nube o de sistema de cámaras. */
 function displayCloud(cameras, up) {
   viewer.setCloud(cloud, cameras, up); positions = cameras;
-  radius = viewer.maxRadius;
+  updateCenterControls();
   $('file-title').textContent = currentName;
   $('file-subtitle').textContent = `${number(cloud.count)} puntos · ${currentSubtitle}`;
   $('empty').hidden = true;
-  $('clip').checked = false;
-  for (const id of ['clip', 'sphere', 'restore']) $(id).disabled = !cameras.length;
-  $('radius').disabled = true; $('radius-value').disabled = true;
-  $('radius').value = 1000;
-  $('radius-value').value = Number(radius.toPrecision(7));
-  $('radius-value').max = radius;
+  $('navigation-controls').hidden = false;
   $('sphere').checked = viewer.showSphere;
   $('fit').disabled = false;
-  $('centroid').textContent = cameras.length ? viewer.center.map(value => decimal(value)).join('  /  ') : 'Sin poses cargadas';
-  $('camera-count').textContent = cameras.length ? `Promedio de ${number(cameras.length)} posiciones registradas` : 'Cargá las poses para habilitar el recorte.';
   updateCrop();
 }
 
 function updateCrop() {
   if (!cloud) return;
-  const enabled = $('clip').checked && positions.length > 0;
+  const enabled = $('clip').checked && viewer.hasCenter;
   $('radius').disabled = !enabled; $('radius-value').disabled = !enabled;
   const visible = viewer.crop(enabled, radius);
   $('visible-count').textContent = number(visible);
@@ -83,7 +122,7 @@ async function loadReconstruction(id) {
     cloud = parsed; currentName = id.split('/').slice(0, -1).join(' / ') || id;
     currentSubtitle = id.split('/').at(-1);
     displayCloud(cameras, cameraResult.data?.up);
-    if (cameraResult.error) message(cameraResult.error.message);
+    if (cameraResult.error) message(`${cameraResult.error.message} También podés elegir un centro con el mouse para recortar.`);
     else if (parsed.skipped) message(`Se omitieron ${number(parsed.skipped)} puntos con coordenadas inválidas.`);
   } catch (error) { if (sequence === loadSequence) message(error.message); }
   finally { if (sequence === loadSequence) busy(false); }
@@ -101,7 +140,7 @@ async function loadLocalPLY(file) {
     cloud = parsed; currentName = file.name; currentSubtitle = 'Archivo local';
     $('reconstruction').value = '';
     displayCloud([]);
-    message('PLY abierto. Para recortar desde el centro de las cámaras, cargá sus poses con «Cámaras…» (images.bin, images.txt o JSON).');
+    message('PLY abierto. Usá «Elegir centro con el mouse» para recortar, o cargá las poses con «Cámaras…».');
   } catch (error) { if (sequence === loadSequence) message(error.message); }
   finally { if (sequence === loadSequence) busy(false); }
 }
@@ -124,6 +163,38 @@ async function init() {
   try { viewer = new PointViewer($('scene'), frame); }
   catch (error) { message(error.message); return; }
   $('scene').addEventListener('viewer-error', event => message(event.detail));
+  for (const [id, mode] of [['navigate-rotate', 'rotate'], ['navigate-pan', 'pan']]) {
+    $(id).addEventListener('click', () => {
+      viewer.cancelNavigation(); viewer.navigationMode = mode; updateNavigation(); $('scene').focus();
+    });
+  }
+  $('scene').addEventListener('viewer-navigation', event => {
+    const { active, mode, startX, startY, x, y } = event.detail;
+    updateNavigation(active, mode);
+    $('drag-feedback').hidden = !active;
+    if (!active) return;
+    const rect = $('scene').getBoundingClientRect();
+    $('drag-feedback').classList.toggle('is-panning', mode === 'pan');
+    $('drag-origin').style.left = $('drag-trail').style.left = `${startX - rect.left}px`;
+    $('drag-origin').style.top = $('drag-trail').style.top = `${startY - rect.top}px`;
+    $('drag-trail').style.width = `${Math.hypot(x - startX, y - startY)}px`;
+    $('drag-trail').style.transform = `rotate(${Math.atan2(y - startY, x - startX)}rad)`;
+    $('drag-pointer').style.left = `${x - rect.left}px`;
+    $('drag-pointer').style.top = `${y - rect.top}px`;
+  });
+  $('pick-center').addEventListener('click', () => selectCenter(!viewer.selectingCenter));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && viewer.selectingCenter) { selectCenter(false); message(); }
+  });
+  $('scene').addEventListener('viewer-center-picked', event => {
+    if (!viewer.selectingCenter || loading || positions.length) return;
+    if (!event.detail) { message('No hay un punto cerca del clic. Hacé clic sobre la nube para elegir el centro.'); return; }
+    viewer.setCenter(event.detail);
+    updateCenterControls();
+    $('clip').checked = true;
+    updateCrop();
+    message('Centro seleccionado. Ajustá el radio para recortar la nube.');
+  });
   $('reconstruction').addEventListener('change', event => loadReconstruction(event.target.value));
   $('open-ply').addEventListener('click', () => $('ply-file').click());
   $('open-cameras').addEventListener('click', () => $('camera-file').click());

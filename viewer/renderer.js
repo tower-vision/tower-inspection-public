@@ -62,6 +62,7 @@ export class PointViewer {
     this.center = [0, 0, 0]; this.scale = 1;
     this.yaw = .35; this.pitch = .18; this.distance = 3.4; this.pan = [0, 0];
     this.pointSize = 2; this.showCameras = true; this.showCenter = true; this.showSphere = true; this.clipping = false;
+    this.navigationMode = 'rotate';
     this.onFrame = onFrame; this.queued = false;
     this.sphereRadius = null;
     gl.enable(gl.DEPTH_TEST);
@@ -76,13 +77,17 @@ export class PointViewer {
   }
 
   /** Carga y ordena una vez; el radio modifica únicamente drawArrays.count. */
-  setCloud(cloud, cameras, up = [0, 1, 0]) {
+  setCloud(cloud, cameras, up = [0, 1, 0], manualCenter = null) {
+    this.cancelNavigation?.();
     this.cloud = cloud; this.cameras = cameras;
+    this.up = up; this.hasCenter = cameras.length > 0 || manualCenter !== null;
+    this.selectingCenter = false;
     this.count = cloud.count; this.visible = cloud.count;
     let center;
-    if (cameras.length) center = cameraCentroid(cameras);
+    if (manualCenter) center = manualCenter;
+    else if (cameras.length) center = cameraCentroid(cameras);
     else {
-      // Solo para navegar un PLY sin poses; el recorte permanece deshabilitado.
+      // Pivote inicial para navegar hasta elegir un centro manual.
       const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
       for (let i = 0; i < cloud.positions.length; i++) { const j = i % 3; min[j] = Math.min(min[j], cloud.positions[i]); max[j] = Math.max(max[j], cloud.positions[i]); }
       center = min.map((value, j) => value / 2 + max[j] / 2);
@@ -94,6 +99,7 @@ export class PointViewer {
     const right = normalize(cross(vertical, Math.abs(vertical[2]) > .95 ? [1, 0, 0] : [0, 0, 1]));
     const forward = cross(right, vertical);
     const basis = [right, vertical, forward];
+    this.basis = basis;
     const oriented = (point, j) => basis[j].reduce((sum, value, axis) => sum + (point[axis] - center[axis]) * value, 0) / this.scale;
     const distances = new Float64Array(this.count);
     for (let i = 0; i < this.count; i++) {
@@ -103,6 +109,7 @@ export class PointViewer {
     }
     const order = Uint32Array.from({ length: this.count }, (_, i) => i);
     order.sort((a, b) => distances[a] - distances[b]);
+    this.pointOrder = order;
     this.distances = Float64Array.from(order, i => distances[i]);
     this.maxRadius = Math.sqrt(this.distances[this.count - 1]);
     this.scale = Math.sqrt(this.distances[Math.min(this.count - 1, Math.floor(this.count * .95))]) || 1;
@@ -123,6 +130,45 @@ export class PointViewer {
     this.sphereRadius = null; this.clipping = false; this.fit(true);
   }
 
+  /** Cambia el pivote y reordena el recorte conservando la vista en pantalla. */
+  setCenter(center) {
+    const oldCenter = this.center, oldScale = this.scale;
+    const { yaw, pitch, distance } = this, pan = [...this.pan];
+    this.setCloud(this.cloud, this.cameras, this.up, center);
+    const ratio = oldScale / this.scale;
+    const delta = this.basis.map(axis => axis.reduce((sum, value, j) => sum + (oldCenter[j] - center[j]) * value, 0) / this.scale);
+    const x = Math.cos(yaw) * delta[0] + Math.sin(yaw) * delta[2];
+    const z = -Math.sin(yaw) * delta[0] + Math.cos(yaw) * delta[2];
+    this.yaw = yaw; this.pitch = pitch;
+    this.pan = [pan[0] * ratio - x, pan[1] * ratio - (Math.cos(pitch) * delta[1] - Math.sin(pitch) * z)];
+    this.distance = distance * ratio + Math.sin(pitch) * delta[1] + Math.cos(pitch) * z;
+    this.invalidate();
+  }
+
+  /** Proyecta los puntos visibles como el shader y devuelve el más cercano al clic. */
+  pickPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const mouseX = clientX - rect.left, mouseY = clientY - rect.top;
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cx = Math.cos(this.pitch), sx = Math.sin(this.pitch);
+    const factor = rect.height * 2.41421356 / 2;
+    let best = -1, bestDistance = Math.max(8, this.pointSize / 2) ** 2, bestDepth = Infinity;
+    for (let i = 0; i < this.visible; i++) {
+      const p = this.normalizedPositions, j = i * 3;
+      const x = cy * p[j] + sy * p[j + 2], z = -sy * p[j] + cy * p[j + 2];
+      const y = cx * p[j + 1] - sx * z, depth = this.distance - (sx * p[j + 1] + cx * z);
+      if (depth < .001 || depth > 10000) continue;
+      const screenX = rect.width / 2 + (x + this.pan[0]) * factor / depth;
+      const screenY = rect.height / 2 - (y + this.pan[1]) * factor / depth;
+      if (screenX < 0 || screenX > rect.width || screenY < 0 || screenY > rect.height) continue;
+      const squared = (screenX - mouseX) ** 2 + (screenY - mouseY) ** 2;
+      if (squared < bestDistance || (squared === bestDistance && depth < bestDepth)) {
+        best = i; bestDistance = squared; bestDepth = depth;
+      }
+    }
+    return best < 0 ? null : Array.from(this.cloud.positions.subarray(this.pointOrder[best] * 3, this.pointOrder[best] * 3 + 3));
+  }
+
   upload(name, data) {
     const gl = this.gl;
     if (!this.buffers[name]) this.buffers[name] = gl.createBuffer();
@@ -131,7 +177,7 @@ export class PointViewer {
 
   /** Incluye los puntos en la frontera; nunca recalcula el centro al recortar. */
   crop(enabled, radius) {
-    this.clipping = enabled && this.cameraCount > 0;
+    this.clipping = enabled && this.hasCenter;
     this.radius = radius;
     this.visible = this.clipping && radius < this.maxRadius
       ? countInside(this.distances, radius) : this.count;
@@ -147,7 +193,7 @@ export class PointViewer {
     this.invalidate(); return this.visible;
   }
 
-  /** Encuadra los puntos visibles alrededor del pivote de las cámaras. */
+  /** Encuadra los puntos visibles alrededor del centro de recorte. */
   fit(reset = false) {
     if (reset) { this.yaw = .35; this.pitch = .18; }
     this.pan = [0, 0];
@@ -161,36 +207,71 @@ export class PointViewer {
   bindNavigation() {
     let drag = null;
     const canvas = this.canvas;
+    const notify = (active, event) => canvas.dispatchEvent(new CustomEvent('viewer-navigation', {
+      detail: { active, mode: active ? (drag.pan || event.shiftKey ? 'pan' : 'rotate') : this.navigationMode,
+        startX: drag?.startX, startY: drag?.startY, x: event?.clientX, y: event?.clientY },
+    }));
+    const finish = () => {
+      if (!drag) return;
+      const pointerId = drag.pointerId;
+      drag = null;
+      notify(false);
+      if (canvas.hasPointerCapture?.(pointerId)) canvas.releasePointerCapture(pointerId);
+    };
+    this.cancelNavigation = finish;
     canvas.addEventListener('contextmenu', event => event.preventDefault());
     canvas.addEventListener('pointerdown', event => {
-      if (!this.count) return;
+      if (!this.count || drag || ![0, 1, 2].includes(event.button)) return;
+      event.preventDefault();
       canvas.focus(); canvas.setPointerCapture(event.pointerId);
-      drag = { x: event.clientX, y: event.clientY, pan: event.shiftKey || event.button !== 0 };
+      drag = { x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY,
+        pointerId: event.pointerId,
+        moved: false, pick: this.selectingCenter && event.button === 0 && !event.shiftKey,
+        pan: this.navigationMode === 'pan' || event.shiftKey || event.button !== 0 };
     });
     canvas.addEventListener('pointermove', event => {
-      if (!drag) return;
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      if (Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) > 4) drag.moved = true;
+      // Un clic para elegir el centro no debe mover la nube por el temblor de la mano.
+      if (!drag.moved) return;
       const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
       if (drag.pan || event.shiftKey) {
-        const factor = this.distance / Math.max(1, canvas.clientHeight) * .83;
+        const factor = this.distance * 2 / (Math.max(1, canvas.clientHeight) * 2.41421356);
         this.pan[0] += dx * factor; this.pan[1] -= dy * factor;
-      } else { this.yaw += dx * .006; this.pitch += dy * .006; }
+      } else {
+        const sensitivity = Math.PI / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight));
+        this.yaw += dx * sensitivity;
+        this.pitch = Math.max(-Math.PI / 2 + .01, Math.min(Math.PI / 2 - .01, this.pitch + dy * sensitivity));
+      }
+      notify(true, event);
       drag.x = event.clientX; drag.y = event.clientY; this.invalidate();
     });
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(type, () => { drag = null; });
+    canvas.addEventListener('pointerup', event => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      const pick = drag.pick && !drag.moved && this.selectingCenter
+        && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) <= 4;
+      finish();
+      if (pick) canvas.dispatchEvent(new CustomEvent('viewer-center-picked', { detail: this.pickPoint(event.clientX, event.clientY) }));
+    });
+    for (const type of ['pointercancel', 'lostpointercapture']) canvas.addEventListener(type, event => {
+      if (event.pointerId === drag?.pointerId) finish();
+    });
+    globalThis.addEventListener?.('blur', finish);
     canvas.addEventListener('wheel', event => {
       event.preventDefault();
       const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas.clientHeight : 1);
       this.distance = Math.max(.002, Math.min(5000, this.distance * Math.exp(Math.max(-1, Math.min(1, delta * .001)))));
       this.invalidate();
     }, { passive: false });
-    canvas.addEventListener('dblclick', () => { if (this.count) this.fit(true); });
+    canvas.addEventListener('dblclick', () => { if (this.count && !this.selectingCenter) this.fit(true); });
     canvas.addEventListener('keydown', event => {
       if (!this.count) return;
+      if (event.key === 'Escape') finish();
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', 'f', 'r'].includes(event.key)) event.preventDefault();
       if (event.key === 'ArrowLeft') this.yaw -= .1;
       if (event.key === 'ArrowRight') this.yaw += .1;
-      if (event.key === 'ArrowUp') this.pitch -= .1;
-      if (event.key === 'ArrowDown') this.pitch += .1;
+      if (event.key === 'ArrowUp') this.pitch = Math.max(-Math.PI / 2 + .01, this.pitch - .1);
+      if (event.key === 'ArrowDown') this.pitch = Math.min(Math.PI / 2 - .01, this.pitch + .1);
       if (event.key === '+') this.distance *= .9;
       if (event.key === '-') this.distance *= 1.1;
       if (event.key === 'f') this.fit();
@@ -232,7 +313,7 @@ export class PointViewer {
       this.bindPosition('cameras'); gl.vertexAttrib3f(this.colorLocation, .39, .81, .88);
       gl.uniform1f(u.size, 4 * dpr); gl.drawArrays(gl.POINTS, 0, this.cameraCount);
     }
-    if (this.showCenter && this.cameraCount) {
+    if (this.showCenter && this.hasCenter) {
       this.bindPosition('center'); gl.vertexAttrib3f(this.colorLocation, .73, .93, .58);
       gl.uniform1f(u.size, 9 * dpr); gl.drawArrays(gl.POINTS, 0, 1);
     }

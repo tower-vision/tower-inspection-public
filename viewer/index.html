@@ -32,7 +32,9 @@
 
     <section class="panel">
       <div class="section-heading"><span class="step">02</span><h2>Recorte esférico</h2><label class="switch"><input id="clip" type="checkbox" disabled aria-label="Activar recorte esférico"><span></span></label></div>
-      <p class="description">Conservá solo los puntos dentro de una esfera centrada en las cámaras.</p>
+      <p class="description">Conservá los puntos dentro de una esfera. Sin cámaras, elegí su centro haciendo clic en la nube.</p>
+      <button id="pick-center" class="button secondary full center-picker" type="button" disabled aria-pressed="false">Elegir centro con el mouse</button>
+      <p id="pick-center-hint" class="hint" hidden>Hacé clic en un punto de la nube. Podés rotar o acercar antes de elegir. Esc para cancelar.</p>
       <div class="radius-heading"><label for="radius">Radio</label><div><input id="radius-value" type="number" min="0" step="any" disabled aria-label="Radio de la esfera"><span>u.</span></div></div>
       <input id="radius" type="range" min="0" max="1000" value="1000" disabled aria-label="Ajustar radio de recorte">
       <div class="range-labels"><span>Cerca del centro</span><span>Toda la nube</span></div>
@@ -47,7 +49,7 @@
       <div class="inline-control"><label for="point-size">Tamaño del punto</label><output id="point-size-label">2 px</output></div>
       <input id="point-size" type="range" min="1" max="5" step="0.25" value="2" aria-label="Tamaño del punto">
       <label class="check-row"><input id="show-cameras" type="checkbox" checked><span>Posiciones de las cámaras</span><i class="legend-dot cameras-dot"></i></label>
-      <label class="check-row"><input id="show-center" type="checkbox" checked><span>Centroide de las cámaras</span><i class="legend-dot center-dot"></i></label>
+      <label class="check-row"><input id="show-center" type="checkbox" checked><span>Centro de recorte</span><i class="legend-dot center-dot"></i></label>
       <button id="fit" class="button secondary full" type="button" disabled>Encuadrar puntos visibles <span aria-hidden="true">⌘</span></button>
     </section>
 
@@ -55,7 +57,8 @@
   </aside>
 
   <main id="viewport" class="viewport" aria-label="Visor de la nube de puntos">
-    <canvas id="scene" tabindex="0" aria-label="Nube 3D. Arrastrá para rotar, usá la rueda para acercar y Shift más arrastrar para desplazar."></canvas>
+    <canvas id="scene" tabindex="0" aria-label="Nube 3D. Elegí Rotar o Desplazar y arrastrá. Usá la rueda para acercar y Shift más arrastrar para desplazar." aria-describedby="navigation-help"></canvas>
+    <div id="drag-feedback" class="drag-feedback" aria-hidden="true" hidden><span id="drag-origin" class="drag-origin"></span><span id="drag-trail" class="drag-trail"></span><span id="drag-pointer" class="drag-pointer"></span></div>
     <header class="viewport-header">
       <div><p class="eyebrow">NUBE DE PUNTOS</p><h1 id="file-title">Tu reconstrucción, en 3D.</h1><p id="file-subtitle">Elegí una corrida o abrí un archivo PLY.</p></div>
       <div class="performance" title="FPS mientras interactuás; la vista en reposo no se redibuja"><span class="status-dot"></span><span id="fps">En reposo</span></div>
@@ -63,9 +66,17 @@
     <div id="empty" class="empty-state"><div class="empty-orbit" aria-hidden="true"><span></span><i></i></div><h2>Un nuevo punto de vista.</h2><p>Abrí una nube de puntos para explorar la reconstrucción.</p></div>
     <div id="loading" class="loading" hidden><span class="spinner"></span><span id="loading-label">Cargando reconstrucción…</span></div>
     <div id="message" class="message" role="status" hidden></div>
+    <div id="navigation-controls" class="navigation-controls" hidden>
+      <div class="navigation-actions" role="group" aria-label="Modo de arrastre">
+        <button id="navigate-rotate" type="button" aria-pressed="true"><span aria-hidden="true">⤾</span> Rotar</button>
+        <button id="navigate-pan" type="button" aria-pressed="false"><span aria-hidden="true">✥</span> Desplazar</button>
+        <button id="reset-view" type="button" title="Restablecer vista" aria-label="Restablecer vista">↺</button>
+      </div>
+      <p id="navigation-help" role="status">Arrastrá para girar alrededor del centro. ↔ giro · ↕ inclinación.</p>
+      <p class="navigation-shortcuts">Rueda: zoom · Shift + arrastrar: desplazar · Doble clic: restablecer</p>
+    </div>
     <div class="viewport-bottom">
-      <div class="centroid-card"><span class="cross-icon" aria-hidden="true">⊕</span><div><span class="eyebrow">CENTRO DE LAS CÁMARAS</span><strong id="centroid">Sin poses cargadas</strong><small id="camera-count">El recorte necesita las posiciones de las cámaras.</small></div></div>
-      <div class="navigation-hint"><span>Arrastrar <b>rotar</b></span><span>Rueda <b>zoom</b></span><span>Shift + arrastrar <b>desplazar</b></span><button id="reset-view" type="button" title="Restablecer vista">↺</button></div>
+      <div class="centroid-card"><span class="cross-icon" aria-hidden="true">⊕</span><div><span id="center-title" class="eyebrow">CENTRO DE RECORTE</span><strong id="centroid">Sin centro seleccionado</strong><small id="camera-count">Cargá cámaras o elegí un centro con el mouse.</small></div></div>
     </div>
     <div id="drop-overlay" class="drop-overlay" hidden>Soltá tu archivo .ply</div>
   </main>
