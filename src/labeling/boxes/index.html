@@ -70,7 +70,7 @@ async function flush(){
   message('Guardando…');
   const result=await request('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   rows[savedIndex]=result;if(rev===revision){dirty=false;record=structuredClone(result.record)}
-  message('Guardado en metadata.jsonl');progress();
+  message('Etiquetas y revisión guardadas');progress();
  }})();
  try{await saving}finally{saving=null}
 }

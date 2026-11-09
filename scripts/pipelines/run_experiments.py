@@ -1,0 +1,63 @@
+"""
+Ejecuta los experimentos definidos en un YAML, preparando y entrenando cada uno.
+
+Para detección:
+.venv/bin/python scripts/pipelines/run_experiments.py \
+  --config config/detection/experiments.yaml --device 0
+
+Para segmentación:
+.venv/bin/python scripts/pipelines/run_experiments.py \
+  --config config/segmentation/experiments.yaml --device 0
+"""
+
+import argparse
+from pathlib import Path
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from src.pipelines.run_experiment import run_experiment
+from src.utils.config import load_config
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, required=True,
+                        help="Archivo experiments.yaml de detección o segmentación.")
+    parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
+    parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
+    parser.add_argument("--metadata", type=Path,
+                        default=ROOT / "data/annotations/detection/metadata.jsonl")
+    parser.add_argument("--masks", type=Path,
+                        default=ROOT / "data/annotations/segmentation/masks")
+    parser.add_argument("--output", type=Path,
+                        default=ROOT / "data/processed/experiments",
+                        help="Carpeta donde se prepara un dataset por experimento.")
+    args = parser.parse_args()
+
+    experiments = load_config(args.config)
+    base = load_config(args.config.parent / experiments["base"])
+
+    for experiment in experiments["experiments"]:
+        config = {**base, **experiment}
+        weights = config.pop("model")
+        model_name = "yolo-seg" if config["task"] == "segmentation" else "yolo-det"
+        name = config["name"]
+        print(f"Ejecutando {name} ({config['task']})", flush=True)
+        best = run_experiment(
+            model_name=model_name,
+            weights=weights,
+            images_dir=args.images,
+            output_dir=args.output / name,
+            config=config,
+            device=args.device,
+            metadata_path=args.metadata,
+            masks_dir=args.masks,
+        )
+        print(f"Mejor checkpoint: {best}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

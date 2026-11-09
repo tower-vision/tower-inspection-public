@@ -20,12 +20,26 @@ import cv2
 from .crops import (Window, cut_window, load_structure_mask, select_windows, transform_box)
 
 
-def load_annotations(path: Path) -> dict[str, dict]:
+def load_annotations(path: Path, review_path: Path | None = None) -> dict[str, dict]:
+    """Load model labels and, when requested, the separate review context."""
     out: dict[str, dict] = {}
     for line in Path(path).read_text(encoding="utf-8").splitlines():
         if line.strip():
             r = json.loads(line)
             out[r["file_name"]] = r
+    if review_path is not None:
+        review = json.loads(Path(review_path).read_text(encoding="utf-8"))
+        if review.get("version") != 1 or not isinstance(review.get("records"), list):
+            raise ValueError("El archivo de revisión no tiene un formato válido.")
+        for row in review["records"]:
+            record = out.get(row["file_name"])
+            if record is not None and record["tower_id"] == row["tower_id"]:
+                for field in ("status", "reviewer", "note"):
+                    record.pop(field, None)
+                    if field in row:
+                        record[field] = row[field]
+        for record in out.values():
+            record.setdefault("status", "pending")
     return out
 
 

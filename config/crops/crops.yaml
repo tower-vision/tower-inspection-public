@@ -3,7 +3,8 @@
 images_root: data/raw # originales; json["image"] es relativo a esta carpeta
 jsons_root: data/annotations/segmentation/jsons
 masks_root: data/annotations/segmentation/images # donde están mask_001.png etc.
-annotations_jsonl: artifacts/metadata.jsonl # cajas coating_loss: una línea JSON por foto, bbox = [x, y, w, h] en px
+annotations_jsonl: data/annotations/detection/metadata.jsonl # cajas coating_loss: una línea JSON por foto, bbox = [x, y, w, h] en px
+review_state: artifacts/boxes/metadata_review.json # contexto para conservar el filtro de imágenes revisadas
 output_dir: artifacts/crops/v001
 
 window: 1024 # P, en píxeles originales

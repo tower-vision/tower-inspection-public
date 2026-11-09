@@ -10,10 +10,10 @@ from __future__ import annotations
 import argparse
 import csv
 import sys
-from collections import Counter
 from pathlib import Path
 
 import yaml
+from tqdm import tqdm
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))  # raíz del repo (este archivo está en scripts/crops/)
 from scripts.crops.labels import load_annotations, process_record_with_labels
@@ -39,7 +39,10 @@ def main() -> None:
     a = ap.parse_args()
     cfg = yaml.safe_load(Path(a.config).read_text(encoding="utf-8"))
 
-    ann = load_annotations(Path(cfg["annotations_jsonl"]))
+    ann = load_annotations(
+        Path(cfg["annotations_jsonl"]),
+        Path(cfg["review_state"]) if cfg.get("review_state") else None,
+    )
     excl = tuple(cfg.get("exclude_name_prefixes", []))
     # Una imagen derivada (camera_crop__<madre>__bbox...) se excluye solo si su foto madre está revisada;
     # si la madre no está anotada, el recorte es la única versión anotada y se conserva.
@@ -55,7 +58,8 @@ def main() -> None:
         json_files = json_files[: a.limit]
 
     rows, skipped, errors, seen = [], [], [], set()
-    for jp in json_files:
+    progress = tqdm(json_files, desc="Generando recortes", unit="imagen")
+    for jp in progress:
         try:
             r, reason = process_record_with_labels(
                 jp, ann, Path(cfg["images_root"]), masks_root, out, cfg["tower_split"], cfg["window"], cfg["stride"],
@@ -70,7 +74,7 @@ def main() -> None:
                 seen.add(r[0]["parent_image"] if r else None)
         except Exception as e:
             errors.append({"json": str(jp), "error": repr(e)})
-            print(f"[ERROR] {jp.name}: {e}", file=sys.stderr)
+        progress.set_postfix(errores=len(errors), omitidas=len(skipped), refresh=False)
 
     meta = out / "metadata"
     meta.mkdir(parents=True, exist_ok=True)
@@ -80,7 +84,7 @@ def main() -> None:
 
     sam_images = set()
     import json
-    for jp in json_files:
+    for jp in tqdm(json_files, desc="Revisando anotaciones", unit="imagen"):
         try:
             sam_images.add(json.loads(jp.read_text(encoding="utf-8"))["image"].replace("\\", "/"))
         except Exception:
@@ -88,24 +92,6 @@ def main() -> None:
     orphan = [{"file_name": k, "tower_id": v["tower_id"]} for k, v in ann.items()
               if v.get("status") == "reviewed" and k not in sam_images]
     write_csv(meta / "reviewed_without_sam_json.csv", orphan)
-
-    kept = [r for r in rows if r["kept"]]
-    print(f"{len(json_files)} jsons -> {len(kept)} crops kept, {len(rows) - len(kept)} dropped (ver drop_reason), "
-          f"{len(skipped)} skipped, {len(errors)} errors")
-    print("kept by split:", dict(Counter(r["split"] for r in kept)),
-          "| positives:", sum(r["n_boxes"] > 0 for r in kept), "| negatives:", sum(r["n_boxes"] == 0 for r in kept))
-    per_photo = {}
-    for r in rows:
-        per_photo[(r["split"], r["parent_image"])] = (r["photo_boxes"], r["photo_boxes_covered"])
-    for sp in sorted({k[0] for k in per_photo}):
-        tot = sum(v[0] for k, v in per_photo.items() if k[0] == sp)
-        cov = sum(v[1] for k, v in per_photo.items() if k[0] == sp)
-        if tot:
-            print(f"cobertura de cajas [{sp}]: {cov}/{tot} = {100 * cov / tot:.1f} % completas o truncadas válidas en algún crop conservado")
-    print("dropped by reason:", dict(Counter(r["drop_reason"] for r in rows if not r["kept"])))
-    print("skip reasons:", dict(Counter(s["reason"] for s in skipped)),
-          "| reviewed annotations without SAM json:", len(orphan))
-    print(f"Output: {out}")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,4 @@
+task: segmentation
 data: data/processed/yolo_seg/data.yaml
 imgsz: 1024
 epochs: 100

@@ -22,4 +22,6 @@ def train(
         Path: Ruta al mejor checkpoint del entrenamiento.
     """
     model = create_model(model_name, weights)
+    config = config.copy()
+    config.pop("task", None)
     return model.train(config, device)

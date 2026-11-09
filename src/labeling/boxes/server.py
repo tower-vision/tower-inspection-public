@@ -12,7 +12,6 @@ import os
 import random
 import secrets
 from pathlib import Path, PurePosixPath
-import shutil
 import tempfile
 import time
 from datetime import datetime
@@ -28,6 +27,36 @@ else:
 ROOT = Path(__file__).resolve().parents[3]
 REVIEWERS = ("Cata", "Patru", "Mathi")
 STATUSES = {"pending", "needs_review", "reviewed"}
+REVIEW_FIELDS = ("status", "reviewer", "note")
+
+
+def atomic_write(path, body):
+    """Replace one file without exposing a partially written document."""
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
+            temporary = stream.name
+            stream.write(body)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    finally:
+        if temporary and os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def serialize_rows(rows):
+    """Separate model annotations from the viewer's review context."""
+    labels = [{k: v for k, v in row.items() if k not in REVIEW_FIELDS} for row in rows]
+    review = {"version": 1, "records": [
+        {"tower_id": row["tower_id"], "file_name": row["file_name"],
+         **{k: row[k] for k in REVIEW_FIELDS if k in row}}
+        for row in rows
+    ]}
+    return (
+        "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in labels),
+        json.dumps(review, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
+    )
 
 
 @contextmanager
@@ -72,11 +101,28 @@ class ConflictError(ValueError):
 
 
 class Store:
-    def __init__(self, metadata, images, batches=None):
+    def __init__(self, metadata, images, batches=None, state_dir=None):
         self.metadata = Path(metadata).resolve()
         self.images = Path(images).resolve()
+        if state_dir is None:
+            if self.metadata.is_relative_to(ROOT / "data"):
+                state_dir = ROOT / "artifacts/boxes"
+                if self.metadata != ROOT / "data/annotations/metadata.jsonl":
+                    identifier = hashlib.sha256(str(self.metadata).encode()).hexdigest()[:12]
+                    state_dir = state_dir / f"{self.metadata.stem}-{identifier}"
+            else:
+                state_dir = self.metadata.parent
+        self.state_dir = Path(state_dir).resolve()
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.review_path = self.state_dir / f"{self.metadata.stem}_review.json"
+        self.lock_path = self.state_dir / f"{self.metadata.name}.lock"
+        self.transaction_path = self.state_dir / f"{self.metadata.stem}_transaction.json"
+        self.backup_dir = self.state_dir.parent / "manual_labeling_backups"
+        # Keep isolated, external datasets self-contained as well.
+        if self.state_dir == self.metadata.parent:
+            self.backup_dir = self.state_dir / "manual_labeling_backups"
         self.batches_path = (Path(batches).resolve() if batches else
-                             self.metadata.with_name(self.metadata.stem + "_reviewer_batches.json"))
+                             self.state_dir / f"{self.metadata.stem}_reviewer_batches.json")
         self.batches_path.parent.mkdir(parents=True, exist_ok=True)
         self.assignments = self.load_batches()
 
@@ -121,6 +167,21 @@ class Store:
                 "assigned_reviewer": self.assigned_reviewer(record)}
 
     def read(self):
+        with file_lock(self.lock_path):
+            self.recover_transaction()
+            return self.read_records()
+
+    def recover_transaction(self):
+        """Finish an interrupted save of the labels and review state together."""
+        if self.transaction_path.exists():
+            transaction = json.loads(self.transaction_path.read_text(encoding="utf-8"))
+            if transaction["metadata_path"] != str(self.metadata):
+                raise ValueError("El guardado pendiente pertenece a otro archivo de anotaciones.")
+            atomic_write(self.metadata, transaction["labels"])
+            atomic_write(self.review_path, transaction["review"])
+            self.transaction_path.unlink()
+
+    def read_records(self):
         with self.metadata.open(encoding="utf-8") as stream:
             rows = []
             for line_number, line in enumerate(stream, 1):
@@ -133,6 +194,19 @@ class Store:
         keys = [(r["tower_id"], r["file_name"]) for r in rows]
         if len(set(keys)) != len(keys):
             raise ValueError("El archivo tiene registros duplicados.")
+        if self.review_path.exists():
+            review = json.loads(self.review_path.read_text(encoding="utf-8"))
+            if review.get("version") != 1 or not isinstance(review.get("records"), list):
+                raise ValueError("El archivo de revisión no tiene un formato válido.")
+            states = {(r["tower_id"], r["file_name"]): r for r in review["records"]}
+            for row in rows:
+                state = states.get((row["tower_id"], row["file_name"]))
+                if state is not None:
+                    for key in REVIEW_FIELDS:
+                        row.pop(key, None)
+                    row.update({k: state[k] for k in REVIEW_FIELDS if k in state})
+        for row in rows:
+            row.setdefault("status", "pending")
         return rows
 
     def image_path(self, record):
@@ -143,9 +217,10 @@ class Store:
         return path
 
     def save(self, payload):
-        # A separate lock survives atomic replacement of the metadata file.
-        with file_lock(self.metadata.with_suffix(".jsonl.lock")):
-            rows = self.read()
+        # Viewer locks and recovery files stay outside the model dataset.
+        with file_lock(self.lock_path):
+            self.recover_transaction()
+            rows = self.read_records()
             index = payload["index"]
             if type(index) is not int or not 0 <= index < len(rows):
                 raise ValueError("Imagen inválida.")
@@ -189,23 +264,15 @@ class Store:
                 updated["note"] = note.strip()
             else:
                 updated.pop("note", None)
+            self.backup_dir.mkdir(parents=True, exist_ok=True)
+            backup = self.backup_dir / f"{self.metadata.stem}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.jsonl"
+            atomic_write(backup, "".join(json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n" for row in rows))
             rows[index] = updated
-            backup_dir = self.metadata.parent / "manual_labeling_backups"
-            backup_dir.mkdir(exist_ok=True)
-            backup = backup_dir / f"{self.metadata.stem}-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.jsonl"
-            shutil.copy2(self.metadata, backup)
-            temporary = None
-            try:
-                with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.metadata.parent, delete=False) as stream:
-                    temporary = stream.name
-                    for record in rows:
-                        stream.write(json.dumps(record, ensure_ascii=False, allow_nan=False) + "\n")
-                    stream.flush()
-                    os.fsync(stream.fileno())
-                os.replace(temporary, self.metadata)
-            finally:
-                if temporary and os.path.exists(temporary):
-                    os.unlink(temporary)
+            labels, review = serialize_rows(rows)
+            atomic_write(self.transaction_path, json.dumps({
+                "metadata_path": str(self.metadata), "labels": labels, "review": review,
+            }, ensure_ascii=False, allow_nan=False))
+            self.recover_transaction()
             return self.entry(updated)
 
 
@@ -268,15 +335,13 @@ def make_handler(store):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--metadata", type=Path, default=ROOT / "artifacts/metadata.jsonl")
+    parser.add_argument("--metadata", type=Path, default=ROOT / "data/annotations/metadata.jsonl")
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     parser.add_argument("--batches", type=Path, help="Archivo de asignaciones de reviewers")
+    parser.add_argument("--state-dir", type=Path, help="Carpeta de estado del visor (por defecto: artifacts/boxes para el dataset principal)")
     parser.add_argument("--port", type=int, default=8765)
     args = parser.parse_args()
-    batches = args.batches
-    if batches is None and args.metadata.resolve() == (ROOT / "artifacts/metadata.jsonl").resolve():
-        batches = ROOT / "artifacts/boxes/metadata_reviewer_batches.json"
-    store = Store(args.metadata, args.images, batches)
+    store = Store(args.metadata, args.images, args.batches, args.state_dir)
     print(f"{len(store.read())} imágenes. Abrí http://127.0.0.1:{args.port} (Ctrl+C para cerrar)", flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store))
     try:

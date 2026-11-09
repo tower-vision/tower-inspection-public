@@ -3,8 +3,9 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 from PIL import Image
-from src.labeling.boxes.server import Store, ConflictError, version, REVIEWERS
+from src.labeling.boxes.server import Store, ConflictError, version, REVIEWERS, atomic_write
 
 
 class StoreTests(unittest.TestCase):
@@ -81,6 +82,53 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(batches.is_file())
         self.assertEqual(Store(self.path, self.root, batches).assignments, store.assignments)
         self.assertEqual(self.path.read_bytes(), self.original)
+
+    def test_save_separates_labels_from_viewer_state_and_survives_restart(self):
+        state_dir = self.root / 'artifacts' / 'boxes'
+        store = Store(self.path, self.root, state_dir=state_dir)
+        payload = {**self.payload, 'reviewer': store.assigned_reviewer(self.record),
+                   'status': 'needs_review', 'note': 'Zona borrosa'}
+        saved = store.save(payload)
+        labels = [json.loads(line) for line in self.path.read_text().splitlines()]
+        self.assertEqual(labels[0]['objects']['bbox'], payload['objects']['bbox'])
+        for row in labels:
+            self.assertFalse({'status', 'reviewer', 'note'} & row.keys())
+        state = json.loads(store.review_path.read_text())
+        self.assertEqual(state['records'][0]['note'], 'Zona borrosa')
+        self.assertEqual(state['records'][0]['status'], 'needs_review')
+        self.assertTrue(store.lock_path.is_relative_to(state_dir.resolve()))
+        self.assertTrue(store.batches_path.is_relative_to(state_dir.resolve()))
+        restarted = Store(self.path, self.root, state_dir=state_dir)
+        self.assertEqual(restarted.entry(restarted.read()[0]), saved)
+        self.assertEqual(next(store.backup_dir.glob('*.jsonl')).read_bytes(), self.original)
+        self.assertFalse(store.transaction_path.exists())
+
+    def test_interrupted_save_recovers_both_labels_and_review_context(self):
+        def interrupted_write(path, body):
+            if path == self.store.review_path:
+                raise OSError('Simulated interruption')
+            atomic_write(path, body)
+
+        with patch('src.labeling.boxes.server.atomic_write', side_effect=interrupted_write):
+            with self.assertRaisesRegex(OSError, 'Simulated interruption'):
+                self.store.save(self.payload)
+        self.assertTrue(self.store.transaction_path.exists())
+        restarted = Store(self.path, self.root)
+        recovered = restarted.read()[0]
+        self.assertEqual(recovered['objects'], self.payload['objects'])
+        self.assertEqual(recovered['status'], self.payload['status'])
+        self.assertEqual(recovered['reviewer'], self.payload['reviewer'])
+        self.assertFalse(restarted.transaction_path.exists())
+        with self.assertRaises(ConflictError):
+            restarted.save(self.payload)
+
+    def test_removing_note_persists_only_in_review_state(self):
+        self.payload.update(status='needs_review', note='Revisar borde')
+        saved = self.store.save(self.payload)
+        saved = self.store.save({**self.payload, 'version': saved['version'],
+                                 'status': 'reviewed', 'note': ''})
+        self.assertNotIn('note', saved['record'])
+        self.assertNotIn('note', Store(self.path, self.root).read()[0])
 
     def test_image_paths_cannot_escape_root(self):
         with self.assertRaises(ValueError):

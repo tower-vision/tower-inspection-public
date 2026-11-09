@@ -2,10 +2,10 @@ from pathlib import Path
 
 from config.dataset import SPLIT_TOWERS
 from src.data.huggingface import download_dataset
-from preprocessing.detection import export_yolo
+from src.preprocessing.detection import export_yolo
 
 
-def prepare_dataset(
+def prepare_detection(
     metadata_path: Path,
     images_dir: Path,
     output_dir: Path,

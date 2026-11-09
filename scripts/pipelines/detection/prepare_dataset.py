@@ -3,13 +3,13 @@ r"""Prepara un dataset YOLO a partir de las imágenes y anotaciones.
 Desde la raíz del repositorio, con las dependencias instaladas y las imágenes
 descargadas, ejecutar:
 
-    .venv/bin/python -m src.pipelines.prepare_dataset
+    .venv/bin/python -m src.pipelines.prepare_detection
 
-Por defecto lee el inventario artifacts/metadata.jsonl, busca las imágenes en
+Por defecto lee data/annotations/detection/metadata.jsonl, busca las imágenes en
 data/raw/ y escribe el resultado en data/processed/yolo/. Para usar otras rutas:
 
-    .venv/bin/python -m src.pipelines.prepare_dataset \
-        --metadata artifacts/metadata.jsonl --images data/raw \
+    .venv/bin/python -m src.pipelines.prepare_detection \
+        --metadata data/annotations/detection/metadata.jsonl --images data/raw \
         --output data/processed/yolo_v2
 
 --metadata indica el archivo JSONL con las anotaciones; --images, la carpeta
@@ -23,16 +23,19 @@ puede modificarse en config/dataset.py (SPLIT_TOWERS).
 
 La salida contiene las imágenes en images/, las etiquetas YOLO en labels/ y la
 configuración data.yaml. Cada imagen tiene una etiqueta .txt con sus cajas; si
-no tiene cajas, el archivo está vacío. La ruta de data.yaml se
-imprime al terminar. Para consultar los argumentos, ejecutar con --help.
+no tiene cajas, el archivo está vacío. Para consultar los argumentos,
+ejecutar con --help.
 """
 
 import argparse
 from pathlib import Path
+import sys
 
-from ....src.pipelines.prepare_dataset import prepare_dataset
+ROOT = Path(__file__).resolve().parents[3]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-ROOT = Path(__file__).resolve().parents[2]
+from src.pipelines.prepare_detection import prepare_detection
 
 
 def main() -> None:
@@ -43,8 +46,8 @@ def main() -> None:
     parser.add_argument(
         "--metadata",
         type=Path,
-        default=ROOT / "artifacts" / "metadata.jsonl",
-        help="Inventario JSONL (por defecto: artifacts/metadata.jsonl).",
+        default=ROOT / "data" / "annotations" / "detection" / "metadata.jsonl",
+        help="Inventario JSONL (data/annotations/detection/metadata.jsonl).",
     )
     parser.add_argument(
         "--images",
@@ -61,11 +64,9 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        yaml_path = prepare_dataset(args.metadata, args.images, args.output)
+        prepare_detection(args.metadata, args.images, args.output)
     except (OSError, ValueError) as exc:
         parser.exit(1, f"No se pudo preparar el dataset: {exc}\n")
-
-    print(f"Dataset preparado. Configuración YOLO: {yaml_path}")
 
 
 if __name__ == "__main__":
