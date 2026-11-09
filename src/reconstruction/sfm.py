@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pycolmap
 
 
@@ -184,3 +185,21 @@ def export_models(
         "main_model_id": best_id,
         "models": summaries,
     }
+
+
+def tower_frame(model: pycolmap.Reconstruction) -> np.ndarray:
+    """Transformación 4x4 del sistema de COLMAP al sistema de la torre.
+
+    La vertical es el promedio del eje "arriba" de las cámaras (el dron vuela casi
+    sin rolar) y el origen, la mediana horizontal de las posiciones de las cámaras.
+    """
+    meta = camera_metadata(model)
+    up = np.array(meta["up"]) / np.linalg.norm(meta["up"])
+    x_axis = np.cross([0, 1, 0], up)
+    x_axis /= np.linalg.norm(x_axis)
+    rotation = np.stack([x_axis, np.cross(up, x_axis), up])
+    centers = np.array(meta["positions"]) @ rotation.T
+    transform = np.eye(4)
+    transform[:3, :3] = rotation
+    transform[:2, 3] = -np.median(centers[:, :2], axis=0)
+    return transform

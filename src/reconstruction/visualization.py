@@ -16,7 +16,9 @@ import plotly.graph_objects as go
 import pycolmap
 from PIL import Image
 
-from src.reconstruction.sfm import camera_metadata
+# Re-exportadas para usarlas desde los notebooks junto con las figuras.
+from src.reconstruction.dense import crop_square  # noqa: F401
+from src.reconstruction.sfm import tower_frame  # noqa: F401
 
 
 def unique_images(folders: list[Path], pattern: str = "DJI_*.JPG") -> pd.DataFrame:
@@ -46,24 +48,6 @@ def sfm_metrics(model: pycolmap.Reconstruction) -> pd.Series:
         "error de reproyección medio [px]": round(model.compute_mean_reprojection_error(), 2),
         "track medio [vistas por punto]": round(model.compute_mean_track_length(), 1),
     }, name="SfM")
-
-
-def tower_frame(model: pycolmap.Reconstruction) -> np.ndarray:
-    """Transformación 4x4 del sistema de COLMAP al sistema de la torre.
-
-    La vertical es el promedio del eje "arriba" de las cámaras (el dron vuela casi
-    sin rolar) y el origen, la mediana horizontal de las posiciones de las cámaras.
-    """
-    meta = camera_metadata(model)
-    up = np.array(meta["up"]) / np.linalg.norm(meta["up"])
-    x_axis = np.cross([0, 1, 0], up)
-    x_axis /= np.linalg.norm(x_axis)
-    rotation = np.stack([x_axis, np.cross(up, x_axis), up])
-    centers = np.array(meta["positions"]) @ rotation.T
-    transform = np.eye(4)
-    transform[:3, :3] = rotation
-    transform[:2, 3] = -np.median(centers[:, :2], axis=0)
-    return transform
 
 
 def apply(transform: np.ndarray, points: np.ndarray) -> np.ndarray:
@@ -123,22 +107,6 @@ def show_images(images, title: str, figsize=(8, 6)):
     return fig
 
 
-def crop_square(cloud, center, half_side: float, angle_deg: float, top: float, margin=0.05):
-    """Recorta la nube a un prisma de base cuadrada girada, desde el suelo hasta ``top``.
-
-    El suelo se estima como la altura con más puntos dentro del cuadrado.
-    """
-    angle = np.radians(angle_deg)
-    rotation = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
-    points = np.asarray(cloud.points)
-    local = (points[:, :2] - center) @ rotation.T
-    inside = np.all(np.abs(local) <= half_side + margin, axis=1)
-    counts, edges = np.histogram(points[inside, 2], bins=400)
-    ground = edges[counts.argmax()]
-    inside &= (points[:, 2] > ground - 0.15) & (points[:, 2] < top)
-    return cloud.select_by_index(np.flatnonzero(inside))
-
-
 def plot_cloud_3d(cloud, title: str, height: int = 750) -> go.Figure:
     """Gráfico 3D interactivo (rotar, zoom, desplazar) de una nube con colores."""
     xyz = np.asarray(cloud.points)
@@ -156,6 +124,28 @@ def plot_cloud_3d(cloud, title: str, height: int = 750) -> go.Figure:
     return fig
 
 
+def plot_mesh_3d(mesh, title: str, height: int = 750) -> go.Figure:
+    """Gráfico 3D interactivo de una malla con colores por vértice.
+
+    Conviene pasar una malla simplificada (~100 mil triángulos) para que sea fluido.
+    """
+    xyz = np.asarray(mesh.vertices)
+    faces = np.asarray(mesh.triangles)
+    rgb = (np.asarray(mesh.vertex_colors) * 255).astype(int)
+    fig = go.Figure(go.Mesh3d(
+        x=xyz[:, 0], y=xyz[:, 1], z=xyz[:, 2], i=faces[:, 0], j=faces[:, 1], k=faces[:, 2],
+        vertexcolor=[f"rgb({r},{g},{b})" for r, g, b in rgb], hoverinfo="skip",
+        lighting=dict(ambient=0.6, diffuse=0.6, specular=0.1), flatshading=False,
+    ))
+    fig.update_layout(
+        title=f"{title} ({len(faces):,} triángulos)", height=height,
+        margin=dict(l=0, r=0, t=30, b=0),
+        scene=dict(aspectmode="data", xaxis_visible=False, yaxis_visible=False,
+                   zaxis_visible=False, camera=dict(eye=dict(x=1.2, y=-1.2, z=0.3))),
+    )
+    return fig
+
+
 def project(model: pycolmap.Reconstruction, image: pycolmap.Image, points: np.ndarray):
     """Píxeles donde caen ``points`` (sistema de COLMAP) en una foto, si están en cuadro."""
     camera = model.cameras[image.camera_id]
@@ -166,12 +156,15 @@ def project(model: pycolmap.Reconstruction, image: pycolmap.Image, points: np.nd
 
 
 def plot_projection(model, frame, points, photo_dirs: list[Path], title: str = "",
-                    n_views: int = 2):
+                    n_views: int = 2, max_points: int = 10_000):
     """Proyecta ``points`` (sistema de la torre) sobre las tomas oblicuas que más los ven.
 
     Elige vistas tomadas desde alturas distintas, para mostrar la torre desde
-    más de un ángulo.
+    más de un ángulo. Se dibujan a lo sumo ``max_points`` puntos al azar para no
+    tapar la foto.
     """
+    if len(points) > max_points:
+        points = points[np.random.default_rng(0).choice(len(points), max_points, replace=False)]
     to_colmap = np.linalg.inv(frame)
     world = apply(to_colmap, points)
     up = frame[2, :3]

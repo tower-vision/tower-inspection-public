@@ -4,10 +4,19 @@ import json
 import shutil
 from pathlib import Path
 
+import numpy as np
 import open3d as o3d
+import pycolmap
 
 from src.pipelines.reconstruct import _write_json
-from src.reconstruction.dense import clean_cloud, densify, poisson_mesh
+from src.reconstruction.dense import (
+    clean_cloud,
+    crop_square,
+    densify,
+    poisson_mesh,
+    simplify_mesh,
+)
+from src.reconstruction.sfm import tower_frame
 
 
 def densify_reconstruction(
@@ -17,11 +26,24 @@ def densify_reconstruction(
     voxel_size: float = 0.0,
     poisson_depth: int = 10,
     density_quantile: float = 0.05,
+    point_weight: float = 2.0,
+    linear_fit: bool = False,
+    sparse_dir: Path | str | None = None,
+    region: dict | None = None,
+    preview_triangles: int | None = None,
 ) -> Path:
     """Escribe fused.ply, cleaned.ply, mesh.ply y summary.json en una salida nueva.
 
     input_path es la carpeta de reconstruct() (corre MVS, requiere GPU) o una nube
     .ply ya densa (solo limpia y malla). La entrada nunca se modifica.
+
+    ``region`` recorta la nube antes de mallar, con los argumentos de crop_square
+    (center, half_side, angle_deg, top) expresados en el sistema de la torre, que
+    se calcula con el modelo SfM de ``sparse_dir``. Las salidas vuelven al sistema
+    de COLMAP para seguir alineadas con las poses de las cámaras.
+
+    ``preview_triangles`` escribe además mesh_preview.ply, una versión simplificada
+    de la malla para gráficos interactivos.
     """
     input_path = Path(input_path).resolve()
     output_dir = Path(output_dir).resolve()
@@ -45,15 +67,34 @@ def densify_reconstruction(
         )
     else:
         fused_path = input_path
+    if input_path.is_dir() and sparse_dir is None:
+        sparse_dir = input_dir / "sparse" / str(model_id)
     # El visor busca cameras.json junto a cada PLY para dibujar las tomas.
     if (input_dir / "cameras.json").is_file():
         shutil.copy2(input_dir / "cameras.json", output_dir / "cameras.json")
 
     fused = o3d.io.read_point_cloud(str(fused_path))
-    cleaned = clean_cloud(fused, voxel_size=voxel_size)
-    mesh = poisson_mesh(cleaned, depth=poisson_depth, density_quantile=density_quantile)
+    cloud = fused
+    if region is not None:
+        if sparse_dir is None:
+            raise ValueError("Recortar una región requiere sparse_dir.")
+        frame = tower_frame(pycolmap.Reconstruction(Path(sparse_dir)))
+        cloud = crop_square(o3d.geometry.PointCloud(fused).transform(frame), **region)
+        cloud.transform(np.linalg.inv(frame))
+    cleaned = clean_cloud(cloud, voxel_size=voxel_size)
+    mesh = poisson_mesh(
+        cleaned,
+        depth=poisson_depth,
+        density_quantile=density_quantile,
+        point_weight=point_weight,
+        linear_fit=linear_fit,
+    )
     o3d.io.write_point_cloud(str(output_dir / "cleaned.ply"), cleaned)
     o3d.io.write_triangle_mesh(str(output_dir / "mesh.ply"), mesh)
+    preview = None
+    if preview_triangles is not None:
+        preview = simplify_mesh(mesh, preview_triangles)
+        o3d.io.write_triangle_mesh(str(output_dir / "mesh_preview.ply"), preview)
 
     summary_path = output_dir / "summary.json"
     _write_json(
@@ -66,11 +107,18 @@ def densify_reconstruction(
                 "voxel_size": voxel_size,
                 "poisson_depth": poisson_depth,
                 "density_quantile": density_quantile,
+                "point_weight": point_weight,
+                "linear_fit": linear_fit,
+                "sparse_dir": None if sparse_dir is None else str(sparse_dir),
+                "region": region,
+                "preview_triangles": preview_triangles,
             },
             "num_fused_points": len(fused.points),
+            "num_region_points": len(cloud.points),
             "num_cleaned_points": len(cleaned.points),
             "num_mesh_vertices": len(mesh.vertices),
             "num_mesh_triangles": len(mesh.triangles),
+            "num_preview_triangles": None if preview is None else len(preview.triangles),
         },
     )
     return summary_path

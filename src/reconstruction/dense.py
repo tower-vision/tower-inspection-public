@@ -53,19 +53,51 @@ def clean_cloud(
 
 
 def poisson_mesh(
-    cloud: o3d.geometry.PointCloud, depth: int, density_quantile: float
+    cloud: o3d.geometry.PointCloud,
+    depth: int,
+    density_quantile: float,
+    point_weight: float = 2.0,
+    linear_fit: bool = False,
 ) -> o3d.geometry.TriangleMesh:
     """Malla Poisson y descarte de la superficie inventada en zonas sin puntos.
 
+    La grilla cubre toda la nube con 2^depth celdas por lado: conviene recortar la
+    nube a la zona de interés para que las celdas sean más finas que las barras.
+    ``point_weight`` pega la superficie a los puntos (más alto, menos suavizado) y
+    ``linear_fit`` interpola la posición de los vértices dentro de cada celda.
     La fusión de COLMAP ya escribe normales orientadas; solo se estiman si faltan.
     """
     if not cloud.has_normals():
         cloud.estimate_normals()
         cloud.orient_normals_consistent_tangent_plane(k=30)
     mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        cloud, depth=depth
+        cloud, depth=depth, point_weight=point_weight, linear_fit=linear_fit
     )
     densities = np.asarray(densities)
     mesh.remove_vertices_by_mask(densities < np.quantile(densities, density_quantile))
     mesh.compute_vertex_normals()
     return mesh
+
+
+def simplify_mesh(mesh: o3d.geometry.TriangleMesh, target_triangles: int):
+    """Versión liviana de la malla (decimación cuádrica) para gráficos interactivos."""
+    simple = mesh.simplify_quadric_decimation(target_triangles)
+    simple.remove_unreferenced_vertices()
+    simple.compute_vertex_normals()
+    return simple
+
+
+def crop_square(cloud, center, half_side: float, angle_deg: float, top: float, margin=0.05):
+    """Recorta la nube a un prisma de base cuadrada girada, desde el suelo hasta ``top``.
+
+    El suelo se estima como la altura con más puntos dentro del cuadrado.
+    """
+    angle = np.radians(angle_deg)
+    rotation = np.array([[np.cos(angle), np.sin(angle)], [-np.sin(angle), np.cos(angle)]])
+    points = np.asarray(cloud.points)
+    local = (points[:, :2] - center) @ rotation.T
+    inside = np.all(np.abs(local) <= half_side + margin, axis=1)
+    counts, edges = np.histogram(points[inside, 2], bins=400)
+    ground = edges[counts.argmax()]
+    inside &= (points[:, 2] > ground - 0.15) & (points[:, 2] < top)
+    return cloud.select_by_index(np.flatnonzero(inside))
