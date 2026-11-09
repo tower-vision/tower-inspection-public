@@ -1,10 +1,19 @@
-"""Prepara el dataset YOLO de estructura desde fotos y máscaras SAM.
-
-Ejecutar desde la raíz:
+r"""Exporta fotos y máscaras SAM como YOLO de clase structure.
+Desde la raíz, usar data/annotations/segmentation/masks/ y data/raw/:
     .venv/bin/python scripts/pipelines/segmentation/prepare_dataset.py
 
-Por defecto enlaza las fotos originales con rutas relativas para ahorrar disco.
-Usar --image-mode copy para obtener una copia independiente de las imágenes.
+Usar las máscaras obtenidas con download_dataset.py --segmentation:
+    .venv/bin/python scripts/pipelines/segmentation/prepare_dataset.py \
+      --masks data/raw/annotations/segmentation/masks --images data/raw \
+      --output data/processed/yolo_seg_descargado
+
+Copiar fotos en vez de crear enlaces relativos:
+    .venv/bin/python scripts/pipelines/segmentation/prepare_dataset.py \
+      --image-mode copy --output data/processed/yolo_seg_copy
+
+La salida debe ser nueva o vacía; por defecto, data/processed/yolo_seg/.
+Genera images/, labels/ y data.yaml con el reparto de config/dataset.py.
+Los enlaces necesitan las fotos originales. Ver opciones con --help.
 """
 
 import argparse

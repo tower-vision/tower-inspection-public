@@ -32,18 +32,39 @@ def densify_reconstruction(
     region: dict | None = None,
     preview_triangles: int | None = None,
 ) -> Path:
-    """Escribe fused.ply, cleaned.ply, mesh.ply y summary.json en una salida nueva.
+    """
+    Densifica, limpia y malla una reconstrucción en una carpeta nueva.
 
-    input_path es la carpeta de reconstruct() (corre MVS, requiere GPU) o una nube
-    .ply ya densa (solo limpia y malla). La entrada nunca se modifica.
+    Escribe cleaned.ply y mesh.ply, y genera mvs/fused.ply si ejecuta MVS. Con una
+    entrada PLY usa esa nube sin copiarla. El recorte vuelve al sistema de COLMAP para
+    mantener la alineación con las poses de las cámaras. La entrada se conserva sin
+    cambios.
 
-    ``region`` recorta la nube antes de mallar, con los argumentos de crop_square
-    (center, half_side, angle_deg, top) expresados en el sistema de la torre, que
-    se calcula con el modelo SfM de ``sparse_dir``. Las salidas vuelven al sistema
-    de COLMAP para seguir alineadas con las poses de las cámaras.
+    Args:
+        input_path (Path | str): Carpeta generada por reconstruct para ejecutar MVS con
+            GPU, o archivo PLY ya denso para limpiar y mallar.
+        output_dir (Path | str): Carpeta nueva de resultados, sin contener ni estar
+            dentro de la entrada.
+        max_image_size (int): Dimensión máxima en píxeles de las imágenes para MVS.
+        voxel_size (float): Tamaño del vóxel de submuestreo; un valor no positivo lo
+            omite.
+        poisson_depth (int): Profundidad del octree de Poisson; controla la resolución
+            de la malla.
+        density_quantile (float): Cuantil de densidad por debajo del cual se eliminan
+            vértices.
+        point_weight (float): Peso de ajuste de Poisson a los puntos; valores mayores
+            suavizan menos.
+        linear_fit (bool): Si se interpola linealmente la posición de los vértices de
+            Poisson.
+        sparse_dir (Path | str | None): Modelo SfM para orientar el recorte. Se infiere
+            al usar una carpeta de reconstruct.
+        region (dict | None): Argumentos de crop_square (center, half_side, angle_deg,
+            top y margin opcional) en el sistema de la torre; None no recorta.
+        preview_triangles (int | None): Objetivo de triángulos de mesh_preview.ply; None
+            omite esa salida.
 
-    ``preview_triangles`` escribe además mesh_preview.ply, una versión simplificada
-    de la malla para gráficos interactivos.
+    Returns:
+        Path: Ruta absoluta al summary.json de densificación y mallado.
     """
     input_path = Path(input_path).resolve()
     output_dir = Path(output_dir).resolve()

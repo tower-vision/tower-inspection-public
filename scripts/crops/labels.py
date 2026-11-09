@@ -1,10 +1,13 @@
-"""
-Por recortes de 1024x1024 + etiquetas YOLO a partir de fotos originales, máscaras de estructura SAM3 y
-cajas de coating_loss revisadas.
+r"""Combina cajas revisadas y máscaras SAM3 para etiquetar recortes de coating_loss.
+Lee cajas [x, y, ancho, alto] en píxeles y el estado separado de revisión.
+Solo reviewed con cajas vacías cuenta como negativo confirmado.
 
-Formato de caja en el archivo de anotaciones: [x, y, w, h] en píxeles ORIGINALES, origen arriba-izquierda.
-Solo se usan registros con status == "reviewed". Una lista vacía es un negativo revisado SÓLO cuando status es "reviewed";
-"pending" sin cajas significa "no anotado todavía".
+Se usa desde el comando principal; este módulo no tiene opciones de consola:
+    .venv/bin/python scripts/crops/make_crops.py --config config/crops/crops.yaml
+
+El YAML controla escala, cobertura de cajas y muestreo de negativos de train.
+Las fotos se buscan en images_root/<torre>/zoom/. Escribe JPEG, TXT YOLO y
+devuelve registros de trazabilidad al script principal.
 """
 
 from __future__ import annotations

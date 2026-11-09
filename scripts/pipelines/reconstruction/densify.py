@@ -1,4 +1,22 @@
-"""Densifica (MVS) y malla una reconstrucción; las rutas se resuelven desde el cwd."""
+r"""Densifica y malla una reconstrucción, o limpia y malla una nube PLY existente.
+Desde la raíz, ejecutar MVS (requiere CLI de COLMAP con CUDA):
+    .venv/bin/python -m scripts.pipelines.reconstruction.densify \
+      --input artifacts/reconstruction/T02_panoramic \
+      --output artifacts/reconstruction/T02_dense
+
+Usar una nube ya densa y ajustar el mallado:
+    .venv/bin/python -m scripts.pipelines.reconstruction.densify \
+      --input artifacts/reconstruction/T02_dense/mvs/fused.ply \
+      --output artifacts/reconstruction/T02_mesh --voxel-size 0.01 \
+      --poisson-depth 10 --density-quantile 0.05 --point-weight 2 \
+      --linear-fit --preview-triangles 100000
+
+--max-image-size limita la resolución MVS (2400). --voxel-size 0 omite submuestreo.
+--region CX CY MEDIO_LADO ANGULO TOPE recorta en el sistema de la torre;
+con entrada PLY requiere --sparse <carpeta_del_modelo_SfM>.
+La salida debe ser nueva, fuera de la entrada. Escribe cleaned.ply, mesh.ply y
+summary.json; --preview-triangles añade mesh_preview.ply. Ver opciones con --help.
+"""
 
 import argparse
 from pathlib import Path

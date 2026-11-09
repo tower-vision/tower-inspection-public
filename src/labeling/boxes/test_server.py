@@ -10,6 +10,12 @@ from src.labeling.boxes.server import Store, ConflictError, version, REVIEWERS, 
 
 class StoreTests(unittest.TestCase):
     def setUp(self):
+        """
+        Crea un dataset temporal y una edición válida para cada prueba de cajas.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
@@ -25,6 +31,13 @@ class StoreTests(unittest.TestCase):
                             note='', objects=dict(bbox=[[1, 2, 10, 20], [50, 50, 50, 30]]))
 
     def test_save_preserves_other_fields_records_and_backup(self):
+        """
+        Comprueba que el guardado conserva campos, otros registros y un respaldo
+        original.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         result = self.store.save(self.payload)
         rows = self.store.read()
         self.assertEqual(rows[0]['reviewer'], self.payload['reviewer'])
@@ -36,6 +49,12 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(backups[0].read_bytes(), self.original)
 
     def test_save_removes_legacy_categories(self):
+        """
+        Comprueba que el guardado elimina categorías antiguas y conserva otros campos.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         legacy = {**self.record, 'objects': {'bbox': [], 'categories': [], 'extra': 'preserved'}}
         self.path.write_text('\n'.join(json.dumps(r) for r in [legacy, self.other]) + '\n')
         self.payload['version'] = version(legacy)
@@ -43,11 +62,23 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(result['record']['objects'], {'bbox': self.payload['objects']['bbox'], 'extra': 'preserved'})
 
     def test_conflicting_session_cannot_overwrite(self):
+        """
+        Comprueba que una versión obsoleta no puede sobrescribir una edición guardada.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.store.save(self.payload)
         with self.assertRaises(ConflictError):
             self.store.save(self.payload)
 
     def test_invalid_annotations_do_not_change_file(self):
+        """
+        Comprueba que revisores, estados y cajas inválidos no modifican el inventario.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         cases = [dict(reviewer='Otra persona'), dict(reviewer=next(r for r in REVIEWERS if r != self.payload['reviewer'])), dict(reviewer=' '), dict(status='invalid'), dict(status='needs_review'),
                  dict(objects=dict(bbox=[[90, 0, 20, 10]])),
                  dict(objects=dict(bbox=None)),
@@ -59,11 +90,24 @@ class StoreTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_negative_image_and_note(self):
+        """
+        Comprueba que una imagen sin cajas puede guardar una nota de revisión.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.payload.update(objects=dict(bbox=[]), status='needs_review', note='Zona borrosa')
         self.store.save(self.payload)
         self.assertEqual(self.store.read()[0]['note'], 'Zona borrosa')
 
     def test_partition_is_complete_balanced_and_persistent(self):
+        """
+        Comprueba que el reparto cubre el inventario, es equilibrado y persiste al
+        reiniciar.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         records = [dict(self.record, file_name=f'image-{i}.png') for i in range(672)]
         path = self.root / 'full.jsonl'
         path.write_text(''.join(json.dumps(r)+'\n' for r in records))
@@ -77,6 +121,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(set(store.assignments), {(r['tower_id'], r['file_name']) for r in records})
 
     def test_explicit_batches_path_is_created_and_reused(self):
+        """
+        Comprueba que una ruta explícita de lotes se crea y reutiliza sin alterar
+        etiquetas.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         batches = self.root / 'boxes' / 'assignments.json'
         store = Store(self.path, self.root, batches)
         self.assertTrue(batches.is_file())
@@ -84,6 +135,13 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), self.original)
 
     def test_save_separates_labels_from_viewer_state_and_survives_restart(self):
+        """
+        Comprueba que etiquetas y revisión se guardan por separado y sobreviven al
+        reinicio.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         state_dir = self.root / 'artifacts' / 'boxes'
         store = Store(self.path, self.root, state_dir=state_dir)
         payload = {**self.payload, 'reviewer': store.assigned_reviewer(self.record),
@@ -104,7 +162,26 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(store.transaction_path.exists())
 
     def test_interrupted_save_recovers_both_labels_and_review_context(self):
+        """
+        Comprueba que un reinicio recupera etiquetas y revisión tras un guardado
+        interrumpido.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         def interrupted_write(path, body):
+            """
+            Simula una interrupción al escribir el archivo de revisión.
+
+            Lanza OSError para review_path y delega las demás escrituras a atomic_write.
+
+            Args:
+                path (Path): Archivo de destino de la escritura atómica.
+                body (str): Contenido que se escribiría en UTF-8.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             if path == self.store.review_path:
                 raise OSError('Simulated interruption')
             atomic_write(path, body)
@@ -123,6 +200,12 @@ class StoreTests(unittest.TestCase):
             restarted.save(self.payload)
 
     def test_removing_note_persists_only_in_review_state(self):
+        """
+        Comprueba que eliminar una nota persiste al volver a leer el estado de revisión.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.payload.update(status='needs_review', note='Revisar borde')
         saved = self.store.save(self.payload)
         saved = self.store.save({**self.payload, 'version': saved['version'],
@@ -131,10 +214,22 @@ class StoreTests(unittest.TestCase):
         self.assertNotIn('note', Store(self.path, self.root).read()[0])
 
     def test_image_paths_cannot_escape_root(self):
+        """
+        Comprueba que se rechazan rutas de imágenes fuera de la raíz del dataset.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         with self.assertRaises(ValueError):
             self.store.image_path(dict(file_name='../outside.png'))
 
     def test_invalid_record_reports_line(self):
+        """
+        Comprueba que un registro inválido informa su número de línea en el JSONL.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.path.write_text(json.dumps(self.record) + '\n\nnull\n')
         with self.assertRaisesRegex(ValueError, 'línea 3'):
             self.store.read()

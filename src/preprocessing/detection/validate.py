@@ -9,26 +9,24 @@ from tqdm import tqdm
 
 ROOT = Path(__file__).resolve().parents[2]
 def validate_metadata(metadata_path: str, images_dir: str):
-    """Valida un JSONL y las imágenes referenciadas por sus registros.
+    """
+    Valida el inventario JSONL y sus imágenes sin modificar los originales.
+
+    Acumula errores de rutas, dimensiones, cajas y registros para revisar todo el
+    inventario. Las líneas con JSON inválido cuentan como registros inválidos; las
+    vacías se ignoran. Las imágenes se decodifican sin aplicar orientación EXIF: las
+    cajas usan la matriz original de píxeles. No selecciona particiones ni corrige
+    registros. Los errores de apertura o lectura del JSONL y de una raíz inexistente se
+    propagan como excepciones de E/S.
 
     Args:
-        metadata_path: Archivo JSONL con una imagen por línea no vacía.
-        images_dir: Raíz desde la que se resuelve cada ``file_name``.
+        metadata_path (str): Archivo JSONL con una imagen por línea no vacía.
+        images_dir (str): Raíz desde la que se resuelve cada file_name; debe existir.
 
     Returns:
-        Diccionario serializable a JSON con ``valid``, ``total_records``,
-        ``valid_records``, ``invalid_records`` y ``errors``. Cada error incluye
-        ``line`` (desde 1), ``file_name``, ``field`` y ``message``. En un archivo
-        vacío, el error usa ``line=None``. Las líneas con JSON inválido cuentan
-        como registros inválidos; las líneas vacías se ignoran.
-
-    No se seleccionan particiones ni se descartan registros. Las imágenes se
-    decodifican completas, sin aplicar orientación EXIF: las cajas usan la
-    matriz original de píxeles. No se corrigen rutas, dimensiones ni cajas.
-
-    Los errores de apertura o lectura del JSONL y una raíz de imágenes
-    inexistente se propagan como excepciones de E/S. Los errores de registros
-    individuales se acumulan para poder revisar todo el inventario.
+        dict: Informe con valid, total_records, valid_records, invalid_records y errors.
+            Cada error incluye line (desde 1), file_name, field y message; un archivo
+            vacío usa line=None.
     """
     images_dir = Path(images_dir).resolve()
     if not images_dir.is_dir():
@@ -40,6 +38,20 @@ def validate_metadata(metadata_path: str, images_dir: str):
     seen_paths = {}
 
     def add_error(line, file_name, field, message):
+        """
+        Añade un error de validación al informe acumulado.
+
+        Args:
+            line (int | None): Número de línea desde 1; None indica un error del archivo
+                completo.
+            file_name (str | None): Ruta declarada de la imagen, si se puede
+                identificar.
+            field (str): Campo que incumple la validación.
+            message (str): Descripción del problema encontrado.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         errors.append(
             dict(line=line, file_name=file_name, field=field, message=message)
         )
@@ -74,6 +86,16 @@ def validate_metadata(metadata_path: str, images_dir: str):
             name = file_name if isinstance(file_name, str) else None
 
             def error(field, message):
+                """
+                Registra un error asociado al registro que se está validando.
+
+                Args:
+                    field (str): Nombre del campo inválido del registro actual.
+                    message (str): Descripción del problema encontrado.
+
+                Returns:
+                    None: No devuelve ningún valor.
+                """
                 add_error(line_number, name, field, message)
 
             tower_id = record.get("tower_id")

@@ -1,8 +1,12 @@
-"""
-Generación de recortes de alta resolución para el detector coating_loss.
+r"""Utilidades para recortar fotos según la máscara de estructura SAM3.
+Calcula ventanas, padding gris, máscaras unidas y dilatadas, y cajas por recorte.
+Sin máscara conserva toda la grilla; process_record escribe imágenes sin etiquetas.
 
-Los recortes se cortan de la foto ORIGINAL a resolución completa (nunca de una copia redimensionada).
-La máscara de estructura SAM3 solo decide qué ventanas vale la pena conservar.
+Se importa desde scripts.crops.labels; para generar el dataset del proyecto:
+    .venv/bin/python scripts/crops/make_crops.py --config config/crops/crops.yaml
+
+Este módulo no tiene opciones de consola. Ventana, paso y dilatación se configuran
+en el YAML que consume make_crops.py.
 """
 
 from __future__ import annotations

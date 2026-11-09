@@ -1,4 +1,17 @@
-"""Ejecuta SfM con un YAML; las rutas se resuelven desde el directorio actual."""
+r"""Reconstruye fotos originales con SfM en CPU, sin GPS y con escala arbitraria.
+Desde la raíz, usar el YAML de T02:
+    .venv/bin/python -m scripts.pipelines.reconstruction.reconstruct \
+      --config config/reconstruction/base.yaml
+
+Limitar fotos únicas y cambiar la salida:
+    .venv/bin/python -m scripts.pipelines.reconstruction.reconstruct \
+      --max-images 30 --output artifacts/reconstruction/T02_prueba
+
+El YAML define image_dirs, matcher, resolución SIFT e hilos. Las rutas parten
+del directorio actual; la salida debe ser nueva o vacía y estar fuera de las entradas.
+Genera inventario, base COLMAP, submodelos, points.ply, cameras.json y summary.json.
+Deduplica por SHA-256 y excluye derivados. Ver opciones con --help.
+"""
 
 import argparse
 import logging

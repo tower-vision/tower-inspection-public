@@ -8,7 +8,18 @@ class BaseModel(ABC):
 
     @abstractmethod
     def train(self, config: dict[str, Any], device: str) -> Path:
-        """Entrena y devuelve la ruta al mejor checkpoint."""
+        """
+        Entrena el modelo con la configuración y el dispositivo indicados.
+
+        Args:
+            config (dict[str, Any]): Parámetros de entrenamiento, incluida la ruta data
+                al dataset YOLO.
+            device (str): Dispositivo de entrenamiento, por ejemplo, cpu, mps o 0 para
+                CUDA.
+
+        Returns:
+            Path: Ruta al mejor checkpoint del entrenamiento.
+        """
         ...
 
     @abstractmethod
@@ -18,7 +29,17 @@ class BaseModel(ABC):
         confidence: float,
         **kwargs: Any,
     ) -> list[Any]:
-        """Devuelve las predicciones de una imagen."""
+        """
+        Predice los objetos presentes en una imagen.
+
+        Args:
+            image (Path | str): Ruta a la imagen que se procesará.
+            confidence (float): Umbral mínimo de confianza de las predicciones.
+            **kwargs (Any): Opciones adicionales de inferencia, como imgsz o save.
+
+        Returns:
+            list[Any]: Predicciones del modelo en las coordenadas de la imagen original.
+        """
         ...
 
     @abstractmethod
@@ -28,10 +49,30 @@ class BaseModel(ABC):
         split: str,
         **kwargs: Any,
     ) -> dict[str, float]:
-        """Devuelve las métricas de evaluación."""
+        """
+        Evalúa el modelo sobre una partición del dataset YOLO.
+
+        Args:
+            data (Path | str): Ruta al archivo data.yaml del dataset.
+            split (str): Partición que se evaluará, por ejemplo, val o test.
+            **kwargs (Any): Opciones adicionales de evaluación, como imgsz o device.
+
+        Returns:
+            dict[str, float]: Precisión, recall, mAP50 y mAP50-95 del modelo, con las
+                claves precision, recall, map50 y map50_95.
+        """
         ...
 
     @abstractmethod
     def save_weights(self, destination: Path | str, name: str) -> None:
-        """Guarda los pesos del modelo."""
+        """
+        Guarda los pesos del modelo en la ubicación indicada.
+
+        Args:
+            destination (Path | str): Carpeta de destino de los pesos.
+            name (str): Nombre del archivo de pesos, incluida su extensión.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         ...

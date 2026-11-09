@@ -1,14 +1,18 @@
 #!/usr/bin/env python
-"""Dibuja las cajas de un dataset YOLO (descargado de Roboflow) sobre imagenes al azar
-y arma una hoja de contactos PNG, con una clase por color. Tambien imprime el conteo por
-clase y cuantas imagenes tienen mas de una clase.
+r"""Genera una hoja PNG con cajas YOLO y muestra conteos por clase.
+Lee data.yaml y <split>/images y labels; admite cajas y polígonos.
 
-Uso (desde la raiz del proyecto):
-  python scripts/external_datasets/preview_boxes.py data/external/raw/steel_structures_defects
-  python scripts/external_datasets/preview_boxes.py data/external/raw/steel_structures_defects \\
-      --with-class i --n 12 --out artifacts/preview_steel_i.png
+Desde la raíz, revisar una descarga externa:
+    .venv/bin/python scripts/external_datasets/preview_boxes.py \
+      data/external/raw/steel_structures_defects
 
-Las etiquetas pueden ser cajas (5 valores) o poligonos (se dibuja su caja envolvente).
+Filtrar por nombre exacto de clase y elegir muestra, semilla y salida:
+    .venv/bin/python scripts/external_datasets/preview_boxes.py \
+      data/external/raw/steel_structures_defects \
+      --with-class "surface peeling" --n 12 --seed 0 --out artifacts/preview_steel.png
+
+Usar un nombre presente en data.yaml. Sin --out guarda artifacts/preview_<dataset>.png.
+Los polígonos se dibujan mediante su caja envolvente. Ver opciones con --help.
 """
 import argparse
 import random

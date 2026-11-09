@@ -20,10 +20,31 @@ def run_experiment(
     repo_id: str = "tower-vision/tower-data",
     revision: str | None = None,
 ) -> Path:
-    """Prepara el dataset según config['task'] y entrena el modelo.
+    """
+    Prepara el dataset del experimento y entrena el modelo.
 
-    task debe ser 'detection' o 'segmentation'. Detección usa metadata_path;
-    segmentación usa masks_dir. Devuelve el mejor checkpoint.
+    La descarga se escribe bajo images_dir, conservando las rutas remotas. metadata_path
+    y masks_dir deben apuntar a las anotaciones locales que se usarán.
+
+    Args:
+        model_name (str): Nombre del modelo de detección o segmentación aceptado por
+            create_model.
+        weights (Path | str): Ruta o nombre de los pesos iniciales del modelo.
+        images_dir (Path): Raíz de las imágenes; también es el destino de una descarga
+            opcional.
+        output_dir (Path): Carpeta nueva o vacía para el dataset preparado.
+        config (dict): Parámetros de entrenamiento. task debe ser detection o
+            segmentation; data se reemplaza por el YAML generado.
+        device (str): Dispositivo de entrenamiento, por ejemplo, cpu, mps o 0.
+        metadata_path (Path): Inventario JSONL usado cuando task es detection.
+        masks_dir (Path): Carpeta de máscaras SAM por torre usada cuando task es
+            segmentation.
+        download (bool): Si es True, descarga el dataset completo antes de prepararlo.
+        repo_id (str): Repositorio de Hugging Face que se usa si download es True.
+        revision (str | None): Rama, etiqueta o commit del dataset a descargar.
+
+    Returns:
+        Path: Ruta al mejor checkpoint del entrenamiento.
     """
     task = config.get("task")
     if task not in {"detection", "segmentation"}:

@@ -31,7 +31,19 @@ REVIEW_FIELDS = ("status", "reviewer", "note")
 
 
 def atomic_write(path, body):
-    """Replace one file without exposing a partially written document."""
+    """
+    Reemplaza un archivo de texto mediante una escritura atómica.
+
+    Sincroniza el archivo temporal con disco y lo elimina si falla el reemplazo.
+
+    Args:
+        path (Path): Archivo de destino cuyo directorio padre ya debe existir.
+        body (str): Texto completo que se escribe en UTF-8 antes de reemplazar el
+            destino.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as stream:
@@ -46,7 +58,17 @@ def atomic_write(path, body):
 
 
 def serialize_rows(rows):
-    """Separate model annotations from the viewer's review context."""
+    """
+    Separa las anotaciones del modelo del contexto de revisión del visor.
+
+    Args:
+        rows (list[dict]): Registros con etiquetas y campos opcionales status, reviewer
+            y note.
+
+    Returns:
+        tuple[str, str]: Texto JSONL de etiquetas y texto JSON de revisión con versión
+            1.
+    """
     labels = [{k: v for k, v in row.items() if k not in REVIEW_FIELDS} for row in rows]
     review = {"version": 1, "records": [
         {"tower_id": row["tower_id"], "file_name": row["file_name"],
@@ -61,7 +83,16 @@ def serialize_rows(rows):
 
 @contextmanager
 def file_lock(path):
-    """Lock a file across processes on Windows, macOS, and Linux."""
+    """
+    Bloquea un archivo entre procesos hasta salir del contexto.
+
+    Args:
+        path (Path): Archivo de bloqueo; su directorio padre ya debe existir.
+
+    Returns:
+        AbstractContextManager[None]: Contexto de exclusión mutua compatible con
+            Windows, macOS y Linux.
+    """
     with path.open("a+b") as lock:
         if os.name == "nt":
             # Windows byte-range locks require the requested byte to exist.
@@ -93,6 +124,15 @@ def file_lock(path):
 
 
 def version(record):
+    """
+    Calcula una versión de un registro para detectar ediciones concurrentes.
+
+    Args:
+        record (dict): Registro serializable a JSON cuya versión se desea obtener.
+
+    Returns:
+        str: Hash SHA-256 hexadecimal del JSON con las claves ordenadas.
+    """
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
@@ -102,6 +142,25 @@ class ConflictError(ValueError):
 
 class Store:
     def __init__(self, metadata, images, batches=None, state_dir=None):
+        """
+        Inicializa el almacén de anotaciones, revisiones y lotes de revisores.
+
+        Crea los directorios de estado necesarios y carga o genera el reparto
+        persistente de revisores. Los inventarios alternativos del proyecto usan una
+        subcarpeta propia dentro de artifacts/boxes.
+
+        Args:
+            metadata (Path | str): Ruta al inventario JSONL de imágenes y cajas.
+            images (Path | str): Carpeta raíz de las imágenes originales.
+            batches (Path | str | None): Archivo de asignaciones de revisores; None usa
+                uno dentro de state_dir.
+            state_dir (Path | str | None): Carpeta del estado del visor. None usa
+                artifacts/boxes para datos del proyecto y la carpeta del inventario para
+                datos externos.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.metadata = Path(metadata).resolve()
         self.images = Path(images).resolve()
         if state_dir is None:
@@ -127,7 +186,16 @@ class Store:
         self.assignments = self.load_batches()
 
     def load_batches(self):
-        """Create a single random partition and reuse it across restarts."""
+        """
+        Carga un reparto persistente o crea una partición aleatoria de revisores.
+
+        Protege la creación con un bloqueo y valida que las asignaciones coincidan con
+        el inventario y con los revisores disponibles.
+
+        Returns:
+            dict[tuple[str, str], str]: Revisor asignado a cada par (tower_id,
+                file_name).
+        """
         with file_lock(self.batches_path.with_suffix(".json.lock")):
             keys = sorted((r["tower_id"], r["file_name"]) for r in self.read())
             if not self.batches_path.exists():
@@ -160,19 +228,54 @@ class Store:
             return assignments
 
     def assigned_reviewer(self, record):
+        """
+        Obtiene el revisor asignado a una imagen del inventario.
+
+        Args:
+            record (dict): Registro que contiene tower_id y file_name.
+
+        Returns:
+            str: Nombre del revisor asignado.
+        """
         return self.assignments[(record["tower_id"], record["file_name"])]
 
     def entry(self, record):
+        """
+        Prepara un registro con su versión y revisor para enviarlo al visor.
+
+        Args:
+            record (dict): Registro de anotaciones combinado con su estado de revisión.
+
+        Returns:
+            dict: Entrada con record, version y assigned_reviewer.
+        """
         return {"record": record, "version": version(record),
                 "assigned_reviewer": self.assigned_reviewer(record)}
 
     def read(self):
+        """
+        Lee anotaciones y revisiones bajo un bloqueo entre procesos.
+
+        Recupera primero cualquier guardado interrumpido.
+
+        Returns:
+            list[dict]: Registros combinados con su contexto de revisión.
+        """
         with file_lock(self.lock_path):
             self.recover_transaction()
             return self.read_records()
 
     def recover_transaction(self):
-        """Finish an interrupted save of the labels and review state together."""
+        """
+        Completa un guardado interrumpido de etiquetas y estado de revisión.
+
+        Debe ejecutarse bajo el bloqueo del almacén. Comprueba a qué inventario
+        pertenece la transacción, escribe ambos archivos y elimina el registro
+        pendiente.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         if self.transaction_path.exists():
             transaction = json.loads(self.transaction_path.read_text(encoding="utf-8"))
             if transaction["metadata_path"] != str(self.metadata):
@@ -182,6 +285,16 @@ class Store:
             self.transaction_path.unlink()
 
     def read_records(self):
+        """
+        Lee el inventario y combina sus registros con el archivo de revisión.
+
+        Rechaza registros incompletos, claves duplicadas y archivos de revisión mal
+        formados. Debe ejecutarse bajo el bloqueo del almacén.
+
+        Returns:
+            list[dict]: Registros en orden de lectura, con status=pending si no tenían
+                estado.
+        """
         with self.metadata.open(encoding="utf-8") as stream:
             rows = []
             for line_number, line in enumerate(stream, 1):
@@ -210,6 +323,17 @@ class Store:
         return rows
 
     def image_path(self, record):
+        """
+        Resuelve la ruta de una imagen dentro de la raíz del dataset.
+
+        Lanza ValueError si la ruta es absoluta, contiene .. o escapa de la raíz.
+
+        Args:
+            record (dict): Registro cuyo file_name es una ruta relativa POSIX.
+
+        Returns:
+            Path: Ruta absoluta de la imagen.
+        """
         relative = PurePosixPath(record["file_name"])
         path = (self.images / str(relative)).resolve()
         if relative.is_absolute() or ".." in relative.parts or not path.is_relative_to(self.images):
@@ -218,6 +342,21 @@ class Store:
 
     def save(self, payload):
         # Viewer locks and recovery files stay outside the model dataset.
+        """
+        Valida y guarda cajas y revisión con respaldo y control de versiones.
+
+        Exige el revisor asignado y cajas válidas para las dimensiones de la imagen. Un
+        estado needs_review requiere nota. Lanza ConflictError si otra sesión modificó
+        el registro y ValueError para ediciones inválidas. Conserva los campos ajenos a
+        la edición y guarda etiquetas y revisión en archivos separados.
+
+        Args:
+            payload (dict): Edición con index, version, reviewer, status, objects.bbox y
+                note opcional. Las cajas son [x, y, ancho, alto] en píxeles.
+
+        Returns:
+            dict: Entrada actualizada con record, version y assigned_reviewer.
+        """
         with file_lock(self.lock_path):
             self.recover_transaction()
             rows = self.read_records()
@@ -277,8 +416,30 @@ class Store:
 
 
 def make_handler(store):
+    """
+    Crea el manejador HTTP del visor de cajas para un almacén.
+
+    Args:
+        store (Store): Almacén usado para consultar imágenes y guardar sus anotaciones.
+
+    Returns:
+        type[BaseHTTPRequestHandler]: Clase de manejador vinculada al almacén.
+    """
     class Handler(BaseHTTPRequestHandler):
         def respond(self, code, data, content_type="application/json"):
+            """
+            Envía una respuesta HTTP con el contenido y tipo indicados.
+
+            Args:
+                code (int): Código de estado HTTP de la respuesta.
+                data (object | bytes): Contenido serializable a JSON o bytes si se usa
+                    otro tipo de contenido.
+                content_type (str): Tipo MIME; application/json serializa data como JSON
+                    UTF-8.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             if content_type == "application/json":
                 data = json.dumps(data, ensure_ascii=False).encode()
             self.send_response(code)
@@ -290,6 +451,16 @@ def make_handler(store):
             self.wfile.write(data)
 
         def do_GET(self):
+            """
+            Atiende consultas de la interfaz, los registros y las imágenes.
+
+            Sirve /, /api/records y /api/image?index=...; recodifica las imágenes a PNG
+            para conservar las coordenadas sin rotación EXIF. Envía 404 para rutas
+            desconocidas y 400 para consultas inválidas.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             try:
                 url = urlparse(self.path)
                 if url.path == "/":
@@ -314,6 +485,15 @@ def make_handler(store):
 
         def do_POST(self):
             # Only same-origin requests may mutate this loopback-only server.
+            """
+            Atiende el guardado de anotaciones desde el visor local.
+
+            Acepta JSON en /api/save de un origen permitido. Envía 409 ante conflictos
+            de versión y 400 o 403 ante solicitudes inválidas.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             if self.headers.get("Origin") not in (None, f"http://{self.headers.get('Host')}") or self.headers.get("Sec-Fetch-Site") == "cross-site":
                 self.respond(403, {"error": "Origen no permitido"})
                 return
@@ -334,6 +514,14 @@ def make_handler(store):
 
 
 def main():
+    """
+    Procesa la línea de comandos e inicia el visor local de cajas.
+
+    Escucha en 127.0.0.1 y cierra el servidor al recibir Ctrl+C.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--metadata", type=Path, default=ROOT / "data/annotations/metadata.jsonl")
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")

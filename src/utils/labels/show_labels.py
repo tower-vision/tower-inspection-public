@@ -11,25 +11,25 @@ BOX_COLOR = "deepskyblue"
 
 
 def show_labels(image_path, labels_path, figsize=(12, 9), show=True):
-    """Grafica una imagen con todas sus cajas del JSONL indicado.
+    """
+    Grafica una imagen con todas sus cajas del inventario JSONL.
+
+    Las cajas de objects.bbox usan [x_min, y_min, width, height] en píxeles. Si faltan
+    labels, no hay coincidencias o las listas están vacías, muestra solo la imagen. Las
+    imágenes inválidas y los labels mal formados generan una excepción.
 
     Args:
-        image_path: Ruta a la imagen original.
-        labels_path: Ruta al archivo maestro metadata.jsonl. Se recorren todos
-            sus registros y se buscan los que tengan un ``file_name`` que
-            coincida con la ruta de la imagen, incluyendo sus carpetas.
-        figsize: Tamaño de la figura de Matplotlib en pulgadas.
-        show: Si es True, llama a plt.show(). Usar False para guardar la figura
-            o seguir editándola antes de mostrarla.
-
-    Las cajas deben estar en formato [x_min, y_min, width, height], en píxeles,
-    en objects.bbox. Si no hay registros para la imagen,
-    las listas están vacías o el archivo de labels no existe, se muestra solo
-    la imagen. Las rutas de imagen inválidas y los labels mal formados generan
-    una excepción.
+        image_path (Path | str): Ruta a la imagen original; se muestra sin aplicar
+            rotación EXIF.
+        labels_path (Path | str): Ruta al metadata.jsonl. Busca registros cuyo file_name
+            coincida con el final de la ruta de imagen, incluidas sus carpetas.
+        figsize (tuple[float, float]): Ancho y alto de la figura de Matplotlib, en
+            pulgadas.
+        show (bool): Si es True, llama a plt.show(); False permite guardar o editar la
+            figura antes de mostrarla.
 
     Returns:
-        El Axes de Matplotlib que contiene la imagen y las anotaciones.
+        matplotlib.axes.Axes: Ejes que contienen la imagen y sus anotaciones.
 
     Example:
         >>> ax = show_labels(

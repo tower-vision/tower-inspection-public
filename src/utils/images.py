@@ -17,12 +17,25 @@ DERIVED_PREFIXES = ("camera_crop__", "video_frame__", "crop__", "mask__")
 def prepare_images(
     image_dirs: list[Path], images_dir: Path, max_images: int | None = None
 ) -> dict[str, Any]:
-    """Enlaza fotos únicas por nombre y devuelve su inventario y descartes.
+    """
+    Enlaza fotografías originales únicas y genera su inventario.
 
-    Deduplica por SHA-256 de los archivos completos, incluso entre carpetas.
-    Los prefijos conocidos de derivados y las carpetas de recortes se excluyen.
-    El límite se aplica después de validar y deduplicar; no busca casi duplicados.
-    Los enlaces son relativos; los originales deben permanecer en su ubicación.
+    Deduplica archivos completos por SHA-256, incluso entre carpetas. Excluye
+    directorios y prefijos conocidos de derivados, recortes, extensiones no admitidas e
+    imágenes ilegibles. Conserva el orden por nombre original y antepone índices para
+    evitar colisiones. Los originales deben permanecer en su ubicación para que los
+    enlaces sigan funcionando.
+
+    Args:
+        image_dirs (list[Path]): Carpetas de entrada que se recorren recursivamente.
+        images_dir (Path): Carpeta nueva o vacía, fuera de las entradas, donde se crean
+            enlaces relativos.
+        max_images (int | None): Máximo positivo de fotos tras validar y deduplicar;
+            None selecciona todas.
+
+    Returns:
+        dict[str, Any]: Inventario con conteos, fotos seleccionadas (origen, hash,
+            dimensiones y nombre del enlace), duplicados y exclusiones con su motivo.
     """
     if max_images is not None and (type(max_images) is not int or max_images < 1):
         raise ValueError("max_images debe ser un entero positivo o null.")

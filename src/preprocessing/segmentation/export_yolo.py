@@ -20,7 +20,26 @@ def export_yolo(
     output_dir: Path,
     image_mode: str = "symlink",
 ) -> Path:
-    """Genera images/, labels/ y data.yaml con la clase structure."""
+    """
+    Exporta fotos y máscaras como un dataset YOLO de segmentación.
+
+    Comprueba que cada foto y máscara tengan las mismas dimensiones y convierte las
+    máscaras a polígonos sin huecos interiores. Los enlaces requieren mantener las fotos
+    originales en su ubicación.
+
+    Args:
+        masks_dir (Path): Carpeta raíz de las máscaras SAM por torre.
+        images_dir (Path): Carpeta raíz de las fotos asociadas a las máscaras.
+        split_towers (dict): Torres asignadas a cada partición, sin repeticiones entre
+            grupos.
+        output_dir (Path): Carpeta nueva o vacía donde se crean images/, labels/ y
+            data.yaml.
+        image_mode (str): symlink crea enlaces relativos a las fotos originales; copy
+            las copia.
+
+    Returns:
+        Path: Ruta absoluta al data.yaml con la clase 0: structure.
+    """
     output_dir = Path(output_dir).resolve()
     if image_mode not in {"symlink", "copy"}:
         raise ValueError("image_mode debe ser 'symlink' o 'copy'.")

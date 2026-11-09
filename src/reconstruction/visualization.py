@@ -22,7 +22,19 @@ from src.reconstruction.sfm import tower_frame  # noqa: F401
 
 
 def unique_images(folders: list[Path], pattern: str = "DJI_*.JPG") -> pd.DataFrame:
-    """Cuenta las fotos de cada carpeta y las repetidas (mismo SHA-256) entre ellas."""
+    """
+    Cuenta las fotos de cada carpeta y sus duplicados por SHA-256.
+
+    Args:
+        folders (list[Path]): Carpetas a recorrer en orden; cada foto única se atribuye
+            a la primera carpeta donde aparece.
+        pattern (str): Patrón glob de archivos dentro de cada carpeta, por defecto
+            DJI_*.JPG.
+
+    Returns:
+        pd.DataFrame: Tabla indexada por carpeta, con fotos, repetidas y usadas, y una
+            fila total.
+    """
     seen, rows = set(), []
     for folder in folders:
         files = sorted(Path(folder).glob(pattern))
@@ -40,7 +52,16 @@ def unique_images(folders: list[Path], pattern: str = "DJI_*.JPG") -> pd.DataFra
 
 
 def sfm_metrics(model: pycolmap.Reconstruction) -> pd.Series:
-    """Métricas principales de un modelo SfM."""
+    """
+    Resume las métricas principales de una reconstrucción SfM.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo disperso que se desea analizar.
+
+    Returns:
+        pd.Series: Imágenes registradas, cámaras, puntos 3D, error de reproyección en
+            píxeles y longitud media de tracks.
+    """
     return pd.Series({
         "imágenes registradas": model.num_reg_images(),
         "cámaras estimadas": model.num_cameras(),
@@ -51,13 +72,35 @@ def sfm_metrics(model: pycolmap.Reconstruction) -> pd.Series:
 
 
 def apply(transform: np.ndarray, points: np.ndarray) -> np.ndarray:
-    """Aplica una transformación 4x4 a puntos de forma (N, 3)."""
+    """
+    Transforma un conjunto de puntos tridimensionales.
+
+    Args:
+        transform (np.ndarray): Matriz afín 3x4 u homogénea 4x4 con rotación y
+            traslación.
+        points (np.ndarray): Coordenadas de entrada con forma (N, 3).
+
+    Returns:
+        np.ndarray: Puntos transformados con forma (N, 3).
+    """
     return points @ transform[:3, :3].T + transform[:3, 3]
 
 
 def plot_sparse(model: pycolmap.Reconstruction, frame: np.ndarray, title: str = "",
                 half_width: float = 5):
-    """Vista lateral y superior de la nube dispersa con la posición de las cámaras."""
+    """
+    Grafica vistas lateral y superior de la nube dispersa y sus cámaras.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo SfM con puntos, colores y cámaras.
+        frame (np.ndarray): Transformación 4x4 de COLMAP al sistema de la torre.
+        title (str): Título general de la figura.
+        half_width (float): Semiancho horizontal de la región visible, en unidades de la
+            reconstrucción.
+
+    Returns:
+        matplotlib.figure.Figure: Figura con dos vistas de la reconstrucción.
+    """
     points = apply(frame, np.array([p.xyz for p in model.points3D.values()]))
     colors = np.array([p.color for p in model.points3D.values()]) / 255
     cameras = apply(frame, np.array([im.projection_center() for im in model.images.values()]))
@@ -78,7 +121,24 @@ def plot_sparse(model: pycolmap.Reconstruction, frame: np.ndarray, title: str = 
 
 
 def render(geometry, front, lookat=(0, 0, -2), zoom=0.55, size=(600, 900), point_size=1.5):
-    """Imagen de una nube o malla con Open3D, sin abrir ventana (z es la vertical)."""
+    """
+    Renderiza una nube o malla en Open3D con z como vertical.
+
+    Crea una ventana invisible para capturar la imagen y la destruye al terminar.
+
+    Args:
+        geometry (o3d.geometry.PointCloud | o3d.geometry.TriangleMesh): Geometría que se
+            desea visualizar.
+        front (tuple[float, float, float] | np.ndarray): Dirección frontal de la cámara
+            de Open3D.
+        lookat (tuple[float, float, float]): Punto al que apunta la cámara.
+        zoom (float): Factor de zoom del control de vista de Open3D.
+        size (tuple[int, int]): Ancho y alto de la imagen resultante, en píxeles.
+        point_size (float): Tamaño de los puntos al renderizar una nube.
+
+    Returns:
+        np.ndarray: Imagen RGB de flotantes con forma (alto, ancho, 3).
+    """
     vis = o3d.visualization.Visualizer()
     vis.create_window(visible=False, width=size[0], height=size[1])
     vis.add_geometry(geometry)
@@ -97,7 +157,19 @@ def render(geometry, front, lookat=(0, 0, -2), zoom=0.55, size=(600, 900), point
 
 
 def show_images(images, title: str, figsize=(8, 6)):
-    """Muestra una o más imágenes en una fila, sin ejes."""
+    """
+    Muestra una secuencia de imágenes en una fila sin ejes.
+
+    Args:
+        images (list[np.ndarray | Image.Image]): Secuencia no vacía de imágenes
+            admitidas por imshow.
+        title (str): Título general de la figura.
+        figsize (tuple[float, float]): Ancho y alto de la figura de Matplotlib, en
+            pulgadas.
+
+    Returns:
+        matplotlib.figure.Figure: Figura que contiene las imágenes.
+    """
     fig, axes = plt.subplots(1, len(images), figsize=figsize, squeeze=False)
     for ax, image in zip(axes[0], images):
         ax.imshow(image)
@@ -108,7 +180,17 @@ def show_images(images, title: str, figsize=(8, 6)):
 
 
 def plot_cloud_3d(cloud, title: str, height: int = 750) -> go.Figure:
-    """Gráfico 3D interactivo (rotar, zoom, desplazar) de una nube con colores."""
+    """
+    Crea un gráfico 3D interactivo de una nube de puntos con colores.
+
+    Args:
+        cloud (o3d.geometry.PointCloud): Nube con un color RGB por punto.
+        title (str): Título al que se añade la cantidad de puntos.
+        height (int): Altura del gráfico en píxeles.
+
+    Returns:
+        go.Figure: Figura Plotly que permite rotar, desplazar y ampliar la nube.
+    """
     xyz = np.asarray(cloud.points)
     rgb = (np.asarray(cloud.colors) * 255).astype(int)
     fig = go.Figure(go.Scatter3d(
@@ -125,9 +207,18 @@ def plot_cloud_3d(cloud, title: str, height: int = 750) -> go.Figure:
 
 
 def plot_mesh_3d(mesh, title: str, height: int = 750) -> go.Figure:
-    """Gráfico 3D interactivo de una malla con colores por vértice.
+    """
+    Crea un gráfico 3D interactivo de una malla con colores por vértice.
 
-    Conviene pasar una malla simplificada (~100 mil triángulos) para que sea fluido.
+    Args:
+        mesh (o3d.geometry.TriangleMesh): Malla triangular con colores por vértice;
+            conviene simplificarla a unos 100 mil triángulos para una interacción
+            fluida.
+        title (str): Título al que se añade la cantidad de triángulos.
+        height (int): Altura del gráfico en píxeles.
+
+    Returns:
+        go.Figure: Figura Plotly de la superficie coloreada.
     """
     xyz = np.asarray(mesh.vertices)
     faces = np.asarray(mesh.triangles)
@@ -147,7 +238,19 @@ def plot_mesh_3d(mesh, title: str, height: int = 750) -> go.Figure:
 
 
 def project(model: pycolmap.Reconstruction, image: pycolmap.Image, points: np.ndarray):
-    """Píxeles donde caen ``points`` (sistema de COLMAP) en una foto, si están en cuadro."""
+    """
+    Proyecta puntos de COLMAP sobre una imagen y conserva los visibles.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo que contiene la calibración de la cámara
+            de la imagen.
+        image (pycolmap.Image): Imagen registrada cuya pose se usa para la proyección.
+        points (np.ndarray): Puntos con forma (N, 3) expresados en el sistema de COLMAP.
+
+    Returns:
+        np.ndarray: Coordenadas (u, v) en píxeles de los puntos delante de la cámara y
+            dentro del cuadro, con forma (M, 2).
+    """
     camera = model.cameras[image.camera_id]
     in_camera = apply(image.cam_from_world().matrix(), points)
     uv = camera.img_from_cam(in_camera[in_camera[:, 2] > 0])
@@ -157,11 +260,29 @@ def project(model: pycolmap.Reconstruction, image: pycolmap.Image, points: np.nd
 
 def plot_projection(model, frame, points, photo_dirs: list[Path], title: str = "",
                     n_views: int = 2, max_points: int = 10_000):
-    """Proyecta ``points`` (sistema de la torre) sobre las tomas oblicuas que más los ven.
+    """
+    Superpone puntos de la torre sobre las vistas oblicuas que más los ven.
 
-    Elige vistas tomadas desde alturas distintas, para mostrar la torre desde
-    más de un ángulo. Se dibujan a lo sumo ``max_points`` puntos al azar para no
-    tapar la foto.
+    Ordena las vistas por cantidad de puntos visibles y exige más de dos unidades de
+    diferencia de altura entre las seleccionadas, en la escala de la reconstrucción.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo SfM con las poses y calibraciones de las
+            imágenes.
+        frame (np.ndarray): Transformación 4x4 del sistema de COLMAP al sistema de la
+            torre.
+        points (np.ndarray): Puntos con forma (N, 3) expresados en el sistema de la
+            torre.
+        photo_dirs (list[Path]): Carpetas donde se buscan las fotos por su nombre
+            registrado en el modelo.
+        title (str): Título general de la figura.
+        n_views (int): Número de paneles para vistas tomadas desde alturas distintas.
+        max_points (int): Máximo de puntos superpuestos; si sobran, usa una muestra con
+            semilla 0.
+
+    Returns:
+        matplotlib.figure.Figure: Figura con las fotografías seleccionadas y los puntos
+            proyectados.
     """
     if len(points) > max_points:
         points = points[np.random.default_rng(0).choice(len(points), max_points, replace=False)]

@@ -19,7 +19,17 @@ from src.utils.images import prepare_images
 
 
 def _write_json(path: Path, data: dict[str, Any]) -> None:
-    """Guarda un inventario o resumen legible en UTF-8."""
+    """
+    Guarda un inventario o resumen JSON legible en UTF-8.
+
+    Args:
+        path (Path): Archivo de destino cuyo directorio padre ya debe existir.
+        data (dict[str, Any]): Contenido serializable a JSON, sin valores NaN ni
+            infinitos.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     path.write_text(
         json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
         encoding="utf-8",
@@ -36,11 +46,30 @@ def reconstruct(
     num_threads: int = -1,
     sequential_overlap: int = 10,
 ) -> Path:
-    """Ejecuta SfM en CPU y devuelve summary.json en una salida nueva o vacía.
+    """
+    Reconstruye una nube dispersa mediante SfM en CPU.
 
-    Las rutas relativas se resuelven desde el directorio de ejecución. El matcher
-    secuencial sigue el orden de nombres originales y requiere tomas ordenadas.
-    El resultado tiene escala arbitraria: no se usan restricciones GPS.
+    Escribe enlaces a fotos, inventario, base COLMAP, submodelos, nube PLY y poses de
+    cámaras. El resultado tiene escala arbitraria y no usa restricciones GPS.
+
+    Args:
+        image_dirs (list[Path | str]): Carpetas de fotos originales; las rutas relativas
+            parten del directorio de ejecución.
+        output_dir (Path | str): Carpeta nueva o vacía de resultados, fuera de las
+            entradas.
+        max_images (int | None): Máximo de fotos válidas tras deduplicar; None usa
+            todas.
+        matcher (str): exhaustive compara todos los pares; sequential usa el orden de
+            nombres originales y requiere tomas ordenadas.
+        max_image_size (int): Dimensión máxima en píxeles para la extracción de
+            características.
+        max_num_features (int): Máximo de características SIFT por imagen.
+        num_threads (int): Número de hilos de COLMAP; -1 usa la selección automática.
+        sequential_overlap (int): Número de imágenes vecinas a comparar en modo
+            sequential.
+
+    Returns:
+        Path: Ruta absoluta al summary.json con configuración, rutas y métricas.
     """
     if not isinstance(image_dirs, list) or not image_dirs:
         raise ValueError("image_dirs debe ser una lista no vacía de carpetas.")

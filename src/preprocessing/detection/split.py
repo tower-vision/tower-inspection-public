@@ -9,22 +9,20 @@ ROOT = Path(__file__).resolve().parents[2]
 def split_data(
     metadata_path: str, split_towers: dict[str, list[str]]
 ) -> dict[str, list]:
-    """Lee registros JSONL e intenta distribuirlos según la torre a la que pertenecen.
+    """
+    Distribuye los registros JSONL según la torre a la que pertenecen.
 
-    Actualmente, la función reemplaza la asignación recibida por listas vacías,
-    por lo que no encuentra torres coincidentes y devuelve los tres conjuntos
-    vacíos.
+    Conserva el orden del inventario y no filtra por estado de revisión. Si una torre
+    aparece en varios grupos, usa el primero según el orden del diccionario.
 
     Args:
-        metadata_path (str): Ruta al archivo JSONL con los metadatos. Cada
-            registro debe contener una clave ``tower_id``.
-        split_towers (dict[str, list[str]]): Asignación de nombres de conjuntos
-            a listas de identificadores de torres. La implementación actual la
-            reemplaza antes de usarla.
+        metadata_path (str): Ruta al inventario JSONL; cada registro debe incluir
+            tower_id.
+        split_towers (dict[str, list[str]]): Torres asignadas a train, val y test. Las
+            torres no incluidas se omiten.
 
     Returns:
-        dict[str, list]: Diccionario con las claves ``train``, ``val`` y
-            ``test``, cada una asociada a una lista de registros vacía.
+        dict[str, list]: Registros de cada partición, con las claves train, val y test.
     """
     with Path(metadata_path).open(encoding="utf-8") as stream:
         records = [json.loads(line) for line in stream if line.strip()]

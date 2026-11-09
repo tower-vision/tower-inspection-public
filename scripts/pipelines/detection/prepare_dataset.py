@@ -1,30 +1,15 @@
-r"""Prepara un dataset YOLO a partir de las imágenes y anotaciones.
+r"""Valida el inventario y exporta fotos y cajas YOLO para coating_loss.
+Desde la raíz, usar las rutas predeterminadas del proyecto:
+    .venv/bin/python scripts/pipelines/detection/prepare_dataset.py
 
-Desde la raíz del repositorio, con las dependencias instaladas y las imágenes
-descargadas, ejecutar:
+Elegir inventario, imágenes y salida nueva o vacía:
+    .venv/bin/python scripts/pipelines/detection/prepare_dataset.py \
+      --metadata data/annotations/detection/metadata.jsonl \
+      --images data/raw --output data/processed/yolo_v2
 
-    .venv/bin/python -m src.pipelines.prepare_detection
-
-Por defecto lee data/annotations/detection/metadata.jsonl, busca las imágenes en
-data/raw/ y escribe el resultado en data/processed/yolo/. Para usar otras rutas:
-
-    .venv/bin/python -m src.pipelines.prepare_detection \
-        --metadata data/annotations/detection/metadata.jsonl --images data/raw \
-        --output data/processed/yolo_v2
-
---metadata indica el archivo JSONL con las anotaciones; --images, la carpeta
-raíz de las imágenes; y --output, la carpeta de salida, que debe ser nueva o
-estar vacía. Las rutas relativas se resuelven desde el directorio de ejecución.
-
-El script valida todo el inventario y exporta los registros de las torres
-incluidas sin filtrar por estado de revisión. Distribuye las imágenes por torre: T01,
-T03 y T04 para train; T05 para val; T02 para test. T06 queda fuera. El reparto
-puede modificarse en config/dataset.py (SPLIT_TOWERS).
-
-La salida contiene las imágenes en images/, las etiquetas YOLO en labels/ y la
-configuración data.yaml. Cada imagen tiene una etiqueta .txt con sus cajas; si
-no tiene cajas, el archivo está vacío. Para consultar los argumentos,
-ejecutar con --help.
+Genera images/, labels/ y data.yaml. No filtra por revisión: comprobar el inventario.
+Reparto en config/dataset.py: T01/T03/T04 train, T05 val, T02 test; excluye T06.
+Las imágenes sin cajas producen TXT vacíos. Ver opciones con --help.
 """
 
 import argparse

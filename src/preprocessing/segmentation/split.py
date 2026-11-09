@@ -11,7 +11,23 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
 
 
 def split_data(masks_dir: Path, images_dir: Path, split_towers: dict) -> dict:
-    """Devuelve listas de registros con torre, foto y máscara por partición."""
+    """
+    Empareja máscaras y fotos y las distribuye por torre.
+
+    Empareja por nombre o stem, priorizando detection y luego panoramic. Rechaza fotos
+    homónimas con contenido diferente, máscaras repetidas para una foto, fotos faltantes
+    y particiones sin imágenes.
+
+    Args:
+        masks_dir (Path): Raíz de las máscaras organizadas en subcarpetas por torre.
+        images_dir (Path): Raíz donde se buscan recursivamente las fotos de cada torre.
+        split_towers (dict): Torres asignadas a cada partición; ninguna torre puede
+            repetirse.
+
+    Returns:
+        dict: Listas de registros por partición; cada registro contiene tower (str),
+            image (Path) y mask (Path).
+    """
     masks_dir, images_dir = Path(masks_dir), Path(images_dir)
     towers = [tower for group in split_towers.values() for tower in group]
     if len(towers) != len(set(towers)):

@@ -1,11 +1,29 @@
-"""
-Descarga el dataset usando src/data/huggingface.py.
+r"""Descarga tower-vision/tower-data en data/raw/. Usa HF_TOKEN o hf auth login.
+Ejecutar desde la raíz del proyecto con el entorno instalado.
 
-Descargar todo:
-.venv/bin/python scripts/download/download_dataset.py
+Dataset completo:
+    .venv/bin/python scripts/download/download_dataset.py
 
-Descargar solo las máscaras de segmentación y sus fotos:
-.venv/bin/python scripts/download/download_dataset.py --segmentation
+Solo detection o torres específicas:
+    .venv/bin/python scripts/download/download_dataset.py --include "*/detection/*"
+    .venv/bin/python scripts/download/download_dataset.py --include "T01/*" "T02/*"
+
+Máscaras y sus fotos; prefiere detection sobre panoramic:
+    .venv/bin/python scripts/download/download_dataset.py --segmentation
+
+Otra versión y destino; --repo-id cambia el repositorio:
+    .venv/bin/python scripts/download/download_dataset.py \
+      --revision main --output-dir data/raw_seg --segmentation
+
+Datasets externos del equipo en data/external/:
+    .venv/bin/python scripts/download/download_dataset.py \
+      --include "external/**" --output-dir data
+
+--include y --segmentation son excluyentes. Citar los patrones entre comillas.
+Conserva las rutas remotas: las máscaras quedan en
+data/raw/annotations/segmentation/masks/. Pasar esa ruta a preparación con --masks.
+Los filtros no borran descargas anteriores. --revision admite un hash de commit.
+Consultar todas las opciones con --help.
 """
 
 import argparse
@@ -20,15 +38,34 @@ from src.data.huggingface import download_dataset
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo-id", default="tower-vision/tower-data")
-    parser.add_argument("--output-dir", type=Path, default=ROOT / "data/raw")
-    parser.add_argument("--revision", help="Rama, etiqueta o commit del dataset")
+    """
+    Procesa la línea de comandos y descarga los datos seleccionados.
+
+    Returns:
+        None: Imprime la carpeta donde se descargó el dataset.
+    """
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument(
+        "--repo-id", default="tower-vision/tower-data",
+        help="Repositorio de datasets (por defecto: tower-vision/tower-data).",
+    )
+    parser.add_argument(
+        "--output-dir", type=Path, default=ROOT / "data/raw",
+        help="Raíz local de descarga (por defecto: data/raw dentro del proyecto).",
+    )
+    parser.add_argument(
+        "--revision", help="Rama, etiqueta o commit; por defecto, la revisión del repo."
+    )
     selection = parser.add_mutually_exclusive_group()
-    selection.add_argument("--include", nargs="+", help="Patrones de archivos a descargar")
+    selection.add_argument(
+        "--include", nargs="+", metavar="PATRON",
+        help='Uno o más patrones de rutas remotas entre comillas, como "T01/*".',
+    )
     selection.add_argument(
         "--segmentation", action="store_true",
-        help="Descargar solo las máscaras de segmentación y sus fotos.",
+        help="Solo máscaras y sus fotos; prefiere detection. Excluye --include.",
     )
     args = parser.parse_args()
 

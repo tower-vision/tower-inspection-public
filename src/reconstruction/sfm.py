@@ -12,7 +12,13 @@ import pycolmap
 
 @contextmanager
 def quiet_colmap_logs() -> Iterator[None]:
-    """Oculta INFO de COLMAP durante la corrida y conserva avisos y errores."""
+    """
+    Oculta los mensajes INFO de COLMAP dentro de un contexto.
+
+    Returns:
+        AbstractContextManager[None]: Contexto que conserva avisos y errores y restaura
+            el nivel de registro al salir.
+    """
     previous_level = pycolmap.logging.minloglevel
     pycolmap.logging.minloglevel = 1
     try:
@@ -28,7 +34,24 @@ def extract_features(
     max_num_features: int,
     num_threads: int,
 ) -> dict[str, Any]:
-    """Extrae SIFT en CPU y audita las imágenes y cámaras importadas con AUTO."""
+    """
+    Extrae SIFT en CPU y audita las imágenes y cámaras importadas.
+
+    Usa el modo de cámaras AUTO y el modelo SIMPLE_RADIAL.
+
+    Args:
+        database_path (Path): Ruta a la base de datos de COLMAP donde se guardan las
+            características.
+        images_dir (Path): Carpeta de las imágenes que se importarán.
+        max_image_size (int): Dimensión máxima en píxeles para extraer las
+            características.
+        max_num_features (int): Máximo de características SIFT por imagen.
+        num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
+
+    Returns:
+        dict[str, Any]: Conteos y listas de cámaras e imágenes, con dimensiones,
+            parámetros intrínsecos y disponibilidad de características.
+    """
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "SIMPLE_RADIAL"
     extraction = pycolmap.FeatureExtractionOptions()
@@ -81,7 +104,23 @@ def extract_features(
 def match_features(
     database_path: Path, matcher: str, num_threads: int, sequential_overlap: int
 ) -> None:
-    """Empareja y verifica geometría en CPU con un matcher nativo de COLMAP."""
+    """
+    Empareja características y verifica su geometría en CPU.
+
+    Guarda las correspondencias en la base. Lanza ValueError para un matcher distinto de
+    exhaustive o sequential.
+
+    Args:
+        database_path (Path): Base COLMAP que contiene imágenes y características SIFT.
+        matcher (str): exhaustive compara todos los pares; sequential compara imágenes
+            vecinas.
+        num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
+        sequential_overlap (int): Número de vecinas a comparar en modo sequential, sin
+            detección de bucles.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     matching = pycolmap.FeatureMatchingOptions()
     matching.use_gpu = False
     matching.num_threads = num_threads
@@ -108,7 +147,23 @@ def match_features(
 def incremental_mapping(
     database_path: Path, images_dir: Path, sparse_dir: Path, num_threads: int
 ) -> dict[int, pycolmap.Reconstruction]:
-    """Reconstruye todos los submodelos y refina focal y distorsión sin usar GPS."""
+    """
+    Reconstruye submodelos y refina focal y distorsión sin usar GPS.
+
+    Ejecuta en CPU, permite múltiples modelos y requiere al menos tres imágenes por
+    modelo. Fija la semilla en 0 y conserva el punto principal.
+
+    Args:
+        database_path (Path): Base COLMAP con características y correspondencias
+            verificadas.
+        images_dir (Path): Carpeta de las imágenes que referencia la base.
+        sparse_dir (Path): Carpeta donde se guardan los submodelos dispersos.
+        num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
+
+    Returns:
+        dict[int, pycolmap.Reconstruction]: Reconstrucciones indexadas por identificador
+            de submodelo.
+    """
     options = pycolmap.IncrementalPipelineOptions()
     options.multiple_models = True
     options.min_model_size = 3
@@ -129,7 +184,18 @@ def incremental_mapping(
 
 
 def camera_metadata(model: pycolmap.Reconstruction) -> dict[str, Any]:
-    """Obtiene posiciones y eje superior promedio de todas las tomas registradas."""
+    """
+    Obtiene posiciones de cámaras y su dirección superior promedio.
+
+    Lanza ValueError si el modelo no tiene cámaras registradas.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo SfM con imágenes registradas.
+
+    Returns:
+        dict[str, Any]: positions contiene centros de cámaras y up el promedio de sus
+            ejes superiores, ambos en el sistema de COLMAP.
+    """
     image_ids = sorted(model.reg_image_ids())
     if not image_ids:
         raise ValueError("El modelo no tiene posiciones de cámaras registradas.")
@@ -148,7 +214,26 @@ def export_models(
     ply_path: Path,
     num_input_images: int,
 ) -> dict[str, Any]:
-    """Conserva los submodelos y exporta la nube principal junto con sus cámaras."""
+    """
+    Guarda los submodelos y exporta la nube principal con sus cámaras.
+
+    Elige como principal el modelo con más imágenes registradas y, ante empate, el de
+    menor identificador. Cuenta una sola vez las fotos compartidas por modelos.
+
+    Args:
+        models (dict[int, pycolmap.Reconstruction]): Submodelos reconstruidos; debe
+            contener al menos uno.
+        sparse_dir (Path): Carpeta de destino con una subcarpeta por identificador de
+            modelo.
+        ply_path (Path): Destino de la nube principal; cameras.json se guarda en la
+            misma carpeta.
+        num_input_images (int): Total positivo de imágenes de entrada usado para los
+            porcentajes.
+
+    Returns:
+        dict[str, Any]: Resumen global y por submodelo, con conteos, cobertura,
+            fragmentación e identificador principal.
+    """
     summaries = []
     registered_names: set[str] = set()
     for model_id, model in sorted(models.items()):
@@ -188,10 +273,20 @@ def export_models(
 
 
 def tower_frame(model: pycolmap.Reconstruction) -> np.ndarray:
-    """Transformación 4x4 del sistema de COLMAP al sistema de la torre.
+    """
+    Calcula la transformación del sistema de COLMAP al sistema de la torre.
 
-    La vertical es el promedio del eje "arriba" de las cámaras (el dron vuela casi
-    sin rolar) y el origen, la mediana horizontal de las posiciones de las cámaras.
+    Estima la vertical promediando el eje superior de las cámaras, suponiendo poco
+    rolido del dron. Centra x e y en la mediana de sus posiciones; conserva la escala
+    arbitraria y la referencia de altura de la reconstrucción.
+
+    Args:
+        model (pycolmap.Reconstruction): Modelo con posiciones y orientaciones de
+            cámaras registradas.
+
+    Returns:
+        np.ndarray: Matriz homogénea 4x4 con z vertical y origen horizontal centrado en
+            las cámaras.
     """
     meta = camera_metadata(model)
     up = np.array(meta["up"]) / np.linalg.norm(meta["up"])

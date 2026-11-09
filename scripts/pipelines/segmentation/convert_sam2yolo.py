@@ -1,3 +1,14 @@
+r"""Convierte máscaras SAM por torre a polígonos YOLO de clase 0: structure.
+Desde la raíz, convertir las máscaras locales:
+    .venv/bin/python scripts/pipelines/segmentation/convert_sam2yolo.py \
+      --source-dir data/annotations/segmentation/masks \
+      --output-dir data/annotations/segmentation/labels
+
+Para máscaras descargadas, usar --source-dir data/raw/annotations/segmentation/masks.
+Ambas opciones son obligatorias; la salida debe ser nueva o vacía.
+Escribe TXT por torre, sin copiar fotos ni crear splits. Los polígonos no
+conservan huecos interiores. Ver opciones con --help.
+"""
 import argparse
 from pathlib import Path
 import sys

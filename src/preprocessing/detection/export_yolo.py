@@ -18,7 +18,25 @@ def export_yolo(
     split_towers: dict[str, list[str]],
     output_dir: str,
 ) -> Path:
+    """
+    Valida y exporta imágenes y cajas al formato YOLO de detección.
 
+    Copia las imágenes conservando sus subcarpetas y normaliza las cajas a centro, ancho
+    y alto. Una imagen sin cajas produce un TXT vacío. No filtra por revisión y lanza
+    ValueError si falla la validación del inventario.
+
+    Args:
+        metadata_path (str): Ruta al inventario JSONL con dimensiones y cajas en
+            píxeles.
+        images_dir (str): Carpeta raíz desde la que se resuelve cada file_name.
+        split_towers (dict[str, list[str]]): Torres asignadas a las particiones train,
+            val y test.
+        output_dir (str): Carpeta donde se generan images/, labels/ y data.yaml; las
+            carpetas de cada partición no deben existir.
+
+    Returns:
+        Path: Ruta absoluta al archivo data.yaml con la clase 0: coating_loss.
+    """
     # Evitar configuraciones incorrectas o una misma torre en varios conjuntos.
     if set(split_towers) != {"train", "val", "test"}:
         raise ValueError("split_towers debe tener train, val y test.")

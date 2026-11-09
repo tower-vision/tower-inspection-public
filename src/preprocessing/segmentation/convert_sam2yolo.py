@@ -13,7 +13,20 @@ MASK_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
 
 def convert_masks(mask_paths: list[Path], output_dir: Path) -> None:
-    """Convierte las máscaras; los polígonos no conservan huecos interiores."""
+    """
+    Convierte máscaras binarias SAM a polígonos YOLO de una clase.
+
+    Los polígonos no conservan huecos interiores. Usa la clase 0 y restaura el nivel del
+    logger de Ultralytics al finalizar, incluso si falla la conversión.
+
+    Args:
+        mask_paths (list[Path]): Máscaras a convertir; todo píxel mayor que cero es
+            primer plano.
+        output_dir (Path): Carpeta donde el conversor escribe un TXT por máscara.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     previous_level = LOGGER.level
     LOGGER.setLevel(WARNING)
     try:
@@ -30,7 +43,20 @@ def convert_masks(mask_paths: list[Path], output_dir: Path) -> None:
 
 
 def convert(source_dir: Path, output_dir: Path) -> None:
-    """Convierte carpetas de máscaras por torre a carpetas de etiquetas TXT."""
+    """
+    Convierte carpetas de máscaras por torre a carpetas de etiquetas TXT.
+
+    Procesa máscaras PNG, JPG y JPEG. Lanza FileNotFoundError si falta la entrada y
+    FileExistsError si la salida contiene archivos.
+
+    Args:
+        source_dir (Path): Carpeta existente con una subcarpeta de máscaras por torre.
+        output_dir (Path): Carpeta nueva o vacía donde se conserva la organización por
+            torre.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     source_dir, output_dir = Path(source_dir), Path(output_dir)
     if not source_dir.is_dir():
         raise FileNotFoundError(f"No existe la carpeta de máscaras: {source_dir}")

@@ -1,13 +1,20 @@
-"""
-Ejecuta los experimentos definidos en un YAML, preparando y entrenando cada uno.
+r"""Prepara y entrena los experimentos del YAML, combinándolos con su base.yaml.
+Ejecutar desde la raíz; --config es obligatorio:
+    .venv/bin/python scripts/pipelines/run_experiments.py \
+      --config config/detection/experiments.yaml --device cpu
+    .venv/bin/python scripts/pipelines/run_experiments.py \
+      --config config/segmentation/experiments.yaml --device mps
 
-Para detección:
-.venv/bin/python scripts/pipelines/run_experiments.py \
-  --config config/detection/experiments.yaml --device 0
+Usar máscaras descargadas y otra raíz de salida:
+    .venv/bin/python scripts/pipelines/run_experiments.py \
+      --config config/segmentation/experiments.yaml --device 0 \
+      --images data/raw --masks data/raw/annotations/segmentation/masks \
+      --output data/processed/experiments_descargados
 
-Para segmentación:
-.venv/bin/python scripts/pipelines/run_experiments.py \
-  --config config/segmentation/experiments.yaml --device 0
+--device admite cpu, mps o 0 para CUDA. --metadata cambia el JSONL de detección.
+Cada dataset va en <output>/<nombre>, nuevo o vacío; por defecto, data/processed/experiments/.
+El YAML define pesos iniciales y project de entrenamiento. Imprime el mejor checkpoint.
+Ver opciones con --help.
 """
 
 import argparse

@@ -12,6 +12,12 @@ from src.labeling.panoramic.server import Store, make_handler
 
 class ReviewTest(unittest.TestCase):
     def setUp(self):
+        """
+        Crea una panorámica temporal y su almacén de revisión para cada prueba.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
         self.images = self.root / 'raw'
@@ -22,9 +28,21 @@ class ReviewTest(unittest.TestCase):
         self.key = 'T01/panoramic/example.JPG'
 
     def tearDown(self):
+        """
+        Elimina los archivos temporales creados por la prueba de panorámicas.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.tmp.cleanup()
 
     def test_copy_preserves_original_and_is_idempotent(self):
+        """
+        Comprueba que copiar a detection preserva el original y puede repetirse.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.store.action(self.key, 'copy')
         self.store.action(self.key, 'copy')
         self.assertEqual(self.source.read_bytes(), b'original')
@@ -32,6 +50,12 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(Store(self.images, self.root / 'state.json').list()[0]['reviewed'])
 
     def test_conflicting_detection_is_not_overwritten(self):
+        """
+        Comprueba que una copia no sobrescribe una imagen diferente en detection.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         target = self.images / 'T01/detection/example.JPG'
         target.parent.mkdir()
         target.write_bytes(b'different')
@@ -41,6 +65,12 @@ class ReviewTest(unittest.TestCase):
         self.assertFalse(self.store.list()[0]['reviewed'])
 
     def test_archive_and_restore(self):
+        """
+        Comprueba que una panorámica se puede archivar y restaurar con su estado.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.store.action(self.key, 'archive')
         self.assertFalse(self.source.exists())
         self.assertTrue(self.store.list()[0]['archived'])
@@ -49,6 +79,12 @@ class ReviewTest(unittest.TestCase):
         self.assertFalse(self.store.list()[0]['reviewed'])
 
     def test_archive_and_restore_never_overwrite(self):
+        """
+        Comprueba que restaurar no sobrescribe una nueva imagen en la ruta original.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.store.action(self.key, 'archive')
         self.source.write_bytes(b'new original')
         with self.assertRaises(ValueError):
@@ -57,11 +93,23 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(self.store.list()[0]['archived'])
 
     def test_rejects_paths_outside_dataset(self):
+        """
+        Comprueba que las acciones rechazan rutas ajenas a las panorámicas del dataset.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         for key in ('../panoramic/file.jpg', '/T01/panoramic/file.jpg', 'T01/panoramic/../file.jpg', 'T01/detection/file.jpg'):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.store.action(key, 'copy')
 
     def test_proposals_are_read_without_changing_files_or_review_status(self):
+        """
+        Comprueba que leer propuestas no modifica imágenes ni marca revisiones.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         proposals = self.root / 'suggestions.json'
         proposals.write_text(json.dumps({'version': 1, 'suggestions': {
             self.key: {'decision': 'zoom', 'reason': 'Detalle visible', 'confidence': 'high'}
@@ -76,6 +124,13 @@ class ReviewTest(unittest.TestCase):
         self.assertIsNone(store.list()[0]['suggestion'])
 
     def test_changed_image_invalidates_proposal_with_fingerprint(self):
+        """
+        Comprueba que cambiar una imagen invalida una propuesta con huella
+        desactualizada.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         proposals = self.root / 'suggestions.json'
         stat = self.source.stat()
         proposals.write_text(json.dumps({'version': 1, 'suggestions': {
@@ -89,10 +144,22 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(row['suggestion_outdated'])
 
     def test_inventory_tracks_locations_and_review_actions(self):
+        """
+        Comprueba que el inventario refleja copias, archivo, restauración y revisión.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         inventory = self.root / 'inventory.json'
         store = Store(self.images, self.root / 'state.json', inventory=inventory)
         store.save_inventory()
         def entry():
+            """
+            Lee la entrada de la panorámica de prueba desde el inventario guardado.
+
+            Returns:
+                dict: Ubicaciones, estados y revisión de la panorámica de prueba.
+            """
             return json.loads(inventory.read_text())['imagenes'][self.key]
         self.assertEqual(entry()['estados'], ['panoramic'])
         self.assertFalse(entry()['revisada'])
@@ -109,6 +176,13 @@ class ReviewTest(unittest.TestCase):
         self.assertTrue(entry()['revisada'])
 
     def test_inventory_distinguishes_same_name_with_different_content(self):
+        """
+        Comprueba que el inventario distingue archivos homónimos con contenido
+        diferente.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         detection = self.images / 'T01/detection/example.JPG'
         detection.parent.mkdir()
         detection.write_bytes(b'different')
@@ -122,6 +196,12 @@ class ReviewTest(unittest.TestCase):
         self.assertIsNone(entries['T01/detection/example.JPG']['revisada'])
 
     def test_batch_assignment_survives_archive_and_restore(self):
+        """
+        Comprueba que el lote asignado persiste al archivar y restaurar una panorámica.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         batches = self.root / 'batches.json'
         batches.write_text(json.dumps({'version': 1, 'asignaciones': {self.key: 'lote_2'}}), encoding='utf-8')
         store = Store(self.images, self.root / 'state.json', batches=batches)
@@ -132,6 +212,12 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(store.list()[0]['batch'], 'lote_2')
 
     def test_http_requires_custom_header_for_writes(self):
+        """
+        Comprueba que las acciones HTTP exigen la cabecera X-Labeling-Request.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         server = ThreadingHTTPServer(('127.0.0.1', 0), make_handler(self.store))
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()

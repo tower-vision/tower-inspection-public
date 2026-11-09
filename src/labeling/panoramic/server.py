@@ -17,6 +17,22 @@ EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'}
 
 class Store:
     def __init__(self, images, state, suggestions=None, inventory=None, batches=None):
+        """
+        Inicializa el almacén de revisión de imágenes panorámicas.
+
+        Args:
+            images (Path | str): Raíz del dataset con subcarpetas <torre>/panoramic y
+                detection.
+            state (Path | str): Archivo JSON con el estado persistente de revisión.
+            suggestions (Path | str | None): Archivo opcional de propuestas de revisión.
+            inventory (Path | str | None): Destino opcional del inventario de
+                ubicaciones locales.
+            batches (Path | str | None): Archivo opcional de asignación de imágenes a
+                lotes.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.images = Path(images).resolve()
         self.archive = self.images / '.panoramic_review_removed'
         self.state = Path(state).resolve()
@@ -30,6 +46,19 @@ class Store:
             raise ValueError('El archivo de estado no es válido')
 
     def paths(self, key):
+        """
+        Valida una clave y obtiene sus rutas de origen, detección y archivo.
+
+        Rechaza rutas que escapan del dataset, incluidas las que usan enlaces
+        simbólicos.
+
+        Args:
+            key (str): Ruta POSIX con formato Txx/panoramic/<imagen> y extensión
+                admitida.
+
+        Returns:
+            list[Path]: Rutas de panoramic, detection y recuperación, en ese orden.
+        """
         p = PurePosixPath(key)
         if (len(p.parts) != 3 or p.parts[1] != 'panoramic' or p.parts[0] in ('.', '..')
                 or not p.parts[0].startswith('T') or p.suffix.lower() not in EXTENSIONS
@@ -43,9 +72,28 @@ class Store:
 
     @staticmethod
     def same(a, b):
+        """
+        Compara el contenido de dos archivos mediante tamaño y SHA-256.
+
+        Args:
+            a (Path): Primer archivo a comparar.
+            b (Path): Segundo archivo a comparar.
+
+        Returns:
+            bool: True si ambos tienen el mismo tamaño y hash SHA-256.
+        """
         if a.stat().st_size != b.stat().st_size:
             return False
         def digest(path):
+            """
+            Calcula el hash SHA-256 de un archivo sin cargarlo completo en memoria.
+
+            Args:
+                path (Path): Archivo que se lee en bloques de un MiB.
+
+            Returns:
+                bytes: Digest binario SHA-256 del archivo.
+            """
             h = hashlib.sha256()
             with path.open('rb') as stream:
                 for chunk in iter(lambda: stream.read(1024 * 1024), b''):
@@ -54,6 +102,16 @@ class Store:
         return digest(a) == digest(b)
 
     def list(self):
+        """
+        Lista panorámicas activas y archivadas con su contexto de revisión.
+
+        Valida los archivos de propuestas y lotes. Una propuesta con tamaño o fecha de
+        modificación desactualizados se omite sin cambiar el estado de revisión.
+
+        Returns:
+            list[dict]: Entradas ordenadas por ruta con torre, ubicaciones, revisión,
+                propuesta vigente y lote.
+        """
         with self.lock:
             assignments = {}
             if self.batches and self.batches.exists():
@@ -111,6 +169,15 @@ class Store:
             return rows
 
     def save_state(self):
+        """
+        Guarda de forma atómica el estado de revisión en un archivo JSON.
+
+        Crea el directorio padre si hace falta y sincroniza el temporal antes del
+        reemplazo.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         self.state.parent.mkdir(parents=True, exist_ok=True)
         temporary = None
         try:
@@ -126,7 +193,20 @@ class Store:
                 os.unlink(temporary)
 
     def matching_detection(self, key, source, detection):
-        """Compare same-named files, reusing results only while both stats match."""
+        """
+        Compara una panorámica con su archivo homónimo en detection.
+
+        Reutiliza la caché mientras coincidan tamaños y fechas de modificación. Lanza
+        ValueError si los archivos cambian durante la comparación.
+
+        Args:
+            key (str): Clave de la imagen usada para almacenar el resultado en caché.
+            source (Path): Archivo original, activo o archivado.
+            detection (Path): Archivo de detection que se compara con el original.
+
+        Returns:
+            bool: True si los archivos son el mismo o tienen contenido idéntico.
+        """
         a, b = source.stat(), detection.stat()
         fingerprint = (a.st_size, a.st_mtime_ns, b.st_size, b.st_mtime_ns)
         cached = self.same_cache.get(key)
@@ -140,7 +220,16 @@ class Store:
         return matched
 
     def save_inventory(self):
-        """Save actual local locations; review status is not inferred from GPT."""
+        """
+        Guarda el inventario de ubicaciones y revisiones locales.
+
+        Si no se configuró inventory, no escribe nada. Registra panoramic, detection,
+        recuperación y conflictos de nombres. El estado de revisión procede de las
+        acciones del visor y no se infiere de las propuestas.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         if self.inventory is None:
             return
         with self.lock:
@@ -199,6 +288,21 @@ class Store:
                     os.unlink(temporary)
 
     def action(self, key, action):
+        """
+        Ejecuta una acción de revisión y persiste el estado y el inventario.
+
+        Preserva el original al copiar y rechaza sobrescrituras de archivos distintos.
+        Lanza ValueError si la ruta, la acción o el estado de los archivos no permiten
+        completar la operación.
+
+        Args:
+            key (str): Clave POSIX de la imagen, con formato Txx/panoramic/<imagen>.
+            action (str): copy copia a detection; archive mueve a recuperación; restore
+                restaura; review marca revisada; pending la deja pendiente.
+
+        Returns:
+            None: No devuelve ningún valor.
+        """
         with self.lock:
             source, detection, archived = self.paths(key)
             if action == 'copy':
@@ -245,8 +349,27 @@ class Store:
 
 
 def make_handler(store):
+    """
+    Crea el manejador HTTP del visor de panorámicas.
+
+    Args:
+        store (Store): Almacén que consulta y modifica el estado de las panorámicas.
+
+    Returns:
+        type[BaseHTTPRequestHandler]: Clase de manejador vinculada al almacén.
+    """
     class Handler(BaseHTTPRequestHandler):
         def json_response(self, status, data):
+            """
+            Envía una respuesta HTTP con un cuerpo JSON en UTF-8.
+
+            Args:
+                status (int): Código de estado HTTP de la respuesta.
+                data (object): Contenido serializable a JSON que se envía al cliente.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             payload = json.dumps(data, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -256,6 +379,15 @@ def make_handler(store):
             self.wfile.write(payload)
 
         def do_GET(self):
+            """
+            Sirve la interfaz, el listado y las imágenes activas o archivadas.
+
+            Atiende /, /api/images y /api/image?path=...; devuelve 404 para rutas
+            desconocidas y 400 si falla la lectura o la validación.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             url = urlsplit(self.path)
             try:
                 if url.path == '/':
@@ -283,6 +415,15 @@ def make_handler(store):
                 self.json_response(400, {'error': str(e)})
 
         def do_POST(self):
+            """
+            Procesa una acción de revisión recibida como JSON en /api/action.
+
+            Requiere X-Labeling-Request: 1 y un cuerpo de hasta 16384 bytes. Devuelve
+            403 si falta la cabecera, 404 para otra ruta y 400 para acciones inválidas.
+
+            Returns:
+                None: No devuelve ningún valor.
+            """
             try:
                 # A cross-origin web page cannot send this header without a preflight,
                 # and this server does not allow cross-origin requests.
@@ -302,6 +443,15 @@ def make_handler(store):
 
 
 def main():
+    """
+    Procesa los argumentos e inicia el visor local de panorámicas.
+
+    Actualiza el inventario al iniciar, escucha en 127.0.0.1 y cierra el servidor al
+    recibir Ctrl+C.
+
+    Returns:
+        None: No devuelve ningún valor.
+    """
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--images', type=Path, default=ROOT / 'data/raw')
     parser.add_argument('--state', type=Path, default=ROOT / 'artifacts/panoramic/panoramic_review.json')

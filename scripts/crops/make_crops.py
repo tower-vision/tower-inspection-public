@@ -1,9 +1,16 @@
-"""
-Genera recortes de 1024x1024 + etiquetas YOLO a partir de fotos originales, máscaras de estructura SAM3 y
-cajas de coating_loss revisadas.
+r"""Genera recortes y etiquetas YOLO de coating_loss usando máscaras SAM3 y cajas revisadas.
+Desde la raíz, probar cinco JSON o procesar una torre:
+    .venv/bin/python scripts/crops/make_crops.py --config config/crops/crops.yaml --limit 5
+    .venv/bin/python scripts/crops/make_crops.py --config config/crops/crops.yaml --tower T01
 
-Ejemplo:
-  python scripts/crops/make_crops.py --config config/crops/crops.yaml --limit 5
+Procesar todos los JSON configurados:
+    .venv/bin/python scripts/crops/make_crops.py --config config/crops/crops.yaml
+
+El YAML define rutas, ventana (1024), paso (768), escala y reparto por torre.
+La implementación busca fotos en images_root/<torre>/zoom/. Solo usa reviewed.
+Solo train añade ventanas para cubrir cajas y submuestrea negativos.
+Escribe images/, labels/ y CSV de trazabilidad, omisiones y errores bajo output_dir
+(por defecto artifacts/crops/v001/). Ver opciones con --help.
 """
 from __future__ import annotations
 

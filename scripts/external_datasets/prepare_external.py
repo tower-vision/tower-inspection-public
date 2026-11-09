@@ -1,24 +1,32 @@
 #!/usr/bin/env python
-"""Prepara los datasets externos para `coating_loss` y los sube al Hugging Face del equipo.
+r"""Descarga fuentes externas en data/external/raw/<fuente>/.
+Ejecutar desde la raíz. Instalar extras:
+    .venv/bin/python -m pip install roboflow remotezip requests
 
-Deja todo en data/external/raw/<fuente>/ (carpeta ignorada por Git) y sube data/external/
-al repo de Hugging Face como la carpeta `external/`, para que todo el equipo la baje igual.
+Roboflow requiere ROBOFLOW_API_KEY. Listar versiones y elegir las disponibles:
+    .venv/bin/python scripts/external_datasets/prepare_external.py roboflow --list
+    .venv/bin/python scripts/external_datasets/prepare_external.py roboflow \
+      --versions steel_structures_defects=1 paint_damage_det=1 telecom_tower_defect=1
+Los números son ejemplos; solo descarga las fuentes indicadas, en YOLOv8.
 
-Instalacion:  python -m pip install roboflow huggingface_hub remotezip
-Credenciales: variables de entorno ROBOFLOW_API_KEY y HF_TOKEN. No escribirlas en archivos.
+WTBs2025 completo desde Figshare; extrae y elimina el ZIP:
+    .venv/bin/python scripts/external_datasets/prepare_external.py wtbs
 
-Uso (desde la raiz del proyecto):
-  python scripts/prepare_external.py roboflow --list
-  python scripts/prepare_external.py roboflow --versions steel_structures_defects=1 paint_damage_det=1 telecom_tower_defect=1
-  python scripts/prepare_external.py wtbs
-  python scripts/prepare_external.py coatingdet --dry-run
-  python scripts/prepare_external.py coatingdet --max-pos 300 --neg 200
-  python scripts/prepare_external.py readme
-  python scripts/prepare_external.py upload --repo tower-vision/tower-data
+CoatingDet desde Zenodo: inspeccionar metadatos, simular y descargar una muestra:
+    .venv/bin/python scripts/external_datasets/prepare_external.py coatingdet --metadata-only
+    .venv/bin/python scripts/external_datasets/prepare_external.py coatingdet \
+      --prefix train/raw_data --max-pos 300 --neg 200 --dry-run
+    .venv/bin/python scripts/external_datasets/prepare_external.py coatingdet \
+      --prefix train/raw_data --max-pos 300 --neg 200
+--max-pos selecciona clase 0; --neg, etiquetas vacías. --dry-run usa red y caché,
+sin extraer imágenes. Repetir con el mismo prefijo retoma el escaneo.
 
-Bajar (companeros):
-  snapshot_download(repo_id="tower-vision/tower-data", repo_type="dataset",
-                    local_dir="data", allow_patterns=["external/**"])
+Generar atribuciones o subir external/ al equipo (upload requiere HF_TOKEN):
+    .venv/bin/python scripts/external_datasets/prepare_external.py readme
+    .venv/bin/python scripts/external_datasets/prepare_external.py upload --repo tower-vision/tower-data
+
+Conserva las clases originales; revisar SOURCES antes de usarlas como coating_loss.
+Consultar opciones de cada subcomando con --help.
 """
 import argparse
 import json
@@ -303,16 +311,20 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("roboflow", help="descargar las 3 fuentes de Roboflow (YOLOv8)")
     p.add_argument("--list", action="store_true", help="listar versiones disponibles")
-    p.add_argument("--versions", nargs="*", metavar="fuente=version")
+    p.add_argument("--versions", nargs="*", metavar="fuente=version",
+                   help="Versiones elegidas de las fuentes listadas; las omitidas no se descargan.")
     p.set_defaults(fn=cmd_roboflow)
     p = sub.add_parser("wtbs", help="descargar WTBs2025 completo (0,48 GB)")
     p.set_defaults(fn=cmd_wtbs)
     p = sub.add_parser("coatingdet", help="seleccion parcial de CoatingDet v2 sin bajar los 15 GB")
-    p.add_argument("--max-pos", type=int, default=300)
-    p.add_argument("--neg", type=int, default=200)
+    p.add_argument("--max-pos", type=int, default=300,
+                   help="Máximo de imágenes con alguna caja clase 0 (por defecto: 300).")
+    p.add_argument("--neg", type=int, default=200,
+                   help="Máximo de imágenes con etiqueta vacía (por defecto: 200).")
     p.add_argument("--prefix", default="", help="carpeta dentro del zip a escanear, p. ej. train/raw_data (mucho mas rapido)")
     p.add_argument("--metadata-only", action="store_true", help="bajar solo metadata.csv y mostrar su contenido")
-    p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--dry-run", action="store_true",
+                   help="Escanear y calcular la selección sin extraer imágenes; usa red y caché.")
     p.set_defaults(fn=cmd_coatingdet)
     p = sub.add_parser("readme", help="escribir data/external/README.md con atribucion")
     p.set_defaults(fn=cmd_readme)
