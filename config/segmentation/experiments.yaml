@@ -1,5 +1,26 @@
 base: base.yaml
 
 experiments:
-  - name: yolo11n_seg_1024_seed42
+  # Pruebas cortas de cada familia; sus métricas no comparan calidad final.
+  - name: yolo11n_seg_1024_seed42_precheck
     model: yolo11n-seg.pt
+    epochs: 5
+    patience: 5
+    warmup_epochs: 1.0
+    close_mosaic: 0
+  - name: yolo26n_seg_1024_seed42_precheck
+    model: yolo26n-seg.pt
+    epochs: 5
+    patience: 5
+    warmup_epochs: 1.0
+    close_mosaic: 0
+
+  # Comparaciones por tamaño con la misma base y partición por torre.
+  - name: yolo11l_seg_1024_seed42
+    model: yolo11l-seg.pt
+  - name: yolo26l_seg_1024_seed42
+    model: yolo26l-seg.pt
+  - name: yolo11x_seg_1024_seed42
+    model: yolo11x-seg.pt
+  - name: yolo26x_seg_1024_seed42
+    model: yolo26x-seg.pt
