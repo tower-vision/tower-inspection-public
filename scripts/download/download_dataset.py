@@ -3,6 +3,9 @@ Descarga el dataset usando src/data/huggingface.py.
 
 Descargar todo:
 .venv/bin/python scripts/download/download_dataset.py
+
+Descargar solo las máscaras de segmentación y sus fotos:
+.venv/bin/python scripts/download/download_dataset.py --segmentation
 """
 
 import argparse
@@ -21,7 +24,12 @@ def main() -> None:
     parser.add_argument("--repo-id", default="tower-vision/tower-data")
     parser.add_argument("--output-dir", type=Path, default=ROOT / "data/raw")
     parser.add_argument("--revision", help="Rama, etiqueta o commit del dataset")
-    parser.add_argument("--include", nargs="+", help="Patrones de archivos a descargar")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--include", nargs="+", help="Patrones de archivos a descargar")
+    selection.add_argument(
+        "--segmentation", action="store_true",
+        help="Descargar solo las máscaras de segmentación y sus fotos.",
+    )
     args = parser.parse_args()
 
     path = download_dataset(
@@ -29,6 +37,7 @@ def main() -> None:
         output_dir=args.output_dir,
         revision=args.revision,
         include=args.include,
+        segmentation_only=args.segmentation,
     )
     print(f"Dataset descargado en: {path}")
 

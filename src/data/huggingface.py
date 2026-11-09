@@ -1,6 +1,39 @@
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+
+
+def _segmentation_files(files: list[str]) -> list[str]:
+    """Selecciona máscaras y una foto por máscara, prefiriendo detection."""
+    extensions = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
+    masks = [
+        PurePosixPath(name) for name in files
+        if name.startswith("annotations/segmentation/masks/")
+        and PurePosixPath(name).suffix.lower() in {".png", ".jpg", ".jpeg"}
+    ]
+    if not masks:
+        raise ValueError("No hay máscaras en annotations/segmentation/masks/.")
+    photos = [
+        path for name in files
+        if len((path := PurePosixPath(name)).parts) == 3
+        and path.parts[1] in {"detection", "panoramic"}
+        and path.suffix.lower() in extensions
+    ]
+    selected = {str(mask) for mask in masks}
+    for mask in masks:
+        candidates = [
+            photo for photo in photos
+            if photo.parts[0] == mask.parent.name
+            and (photo.name == mask.stem or photo.stem == mask.stem)
+        ]
+        if not candidates:
+            raise ValueError(f"No se encontró la foto de {mask}")
+        photo = min(
+            candidates, key=lambda p: (p.parent.name != "detection", str(p))
+        )
+        selected.add(str(photo))
+    print(f"Descargando {len(masks)} máscaras y {len(selected) - len(masks)} fotos.")
+    return sorted(selected)
 
 
 def download_dataset(
@@ -8,8 +41,16 @@ def download_dataset(
     output_dir: Path,
     revision: str | None = None,
     include: list[str] | None = None,
+    segmentation_only: bool = False,
 ) -> Path:
-    """Descarga el dataset en output_dir, filtrando por include si se indica."""
+    """Descarga el dataset completo, un filtro o solo máscaras y sus fotos."""
+    if segmentation_only:
+        if include is not None:
+            raise ValueError("No se puede combinar segmentation_only con include.")
+        api = HfApi()
+        revision = api.dataset_info(repo_id, revision=revision).sha
+        files = api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
+        include = _segmentation_files(files)
     local_dir = snapshot_download(
         repo_id=repo_id,
         repo_type="dataset",
