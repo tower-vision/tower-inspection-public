@@ -1,5 +1,15 @@
 base: base.yaml
 
 experiments:
-  - name: yolo11n_1024_seed42
-    model: yolo11n.pt
+  - name: yolo11m_det_1024_seed42
+    model: yolo11m.pt
+  - name: yolo26m_det_1024_seed42
+    model: yolo26m.pt
+  - name: yolo11l_det_1024_seed42
+    model: yolo11l.pt
+  - name: yolo26l_det_1024_seed42
+    model: yolo26l.pt
+  - name: yolo11x_det_1024_seed42
+    model: yolo11x.pt
+  - name: yolo26x_det_1024_seed42
+    model: yolo26x.pt

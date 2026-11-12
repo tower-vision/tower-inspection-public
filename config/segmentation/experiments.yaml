@@ -1,7 +1,10 @@
 base: base.yaml
 
 experiments:
-  # Comparaciones por tamaño con la misma base y partición por torre.
+  - name: yolo11m_seg_1024_seed42
+    model: yolo11m-seg.pt
+  - name: yolo26m_seg_1024_seed42
+    model: yolo26m-seg.pt
   - name: yolo11l_seg_1024_seed42
     model: yolo11l-seg.pt
   - name: yolo26l_seg_1024_seed42
