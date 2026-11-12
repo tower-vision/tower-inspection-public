@@ -1,4 +1,5 @@
 task: detection
+cropping: config/crops/config.yaml # null = referencia con imágenes completas
 data: data/processed/yolo/data.yaml
 imgsz: 1024
 epochs: 100

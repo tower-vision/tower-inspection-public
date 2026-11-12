@@ -24,4 +24,5 @@ def train(
     model = create_model(model_name, weights)
     config = config.copy()
     config.pop("task", None)
+    config.pop("cropping", None)
     return model.train(config, device)

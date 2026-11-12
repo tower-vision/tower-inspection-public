@@ -19,6 +19,10 @@ Datasets externos del equipo en data/external/:
     .venv/bin/python scripts/download/download_dataset.py \
       --include "external/**" --output-dir data
 
+Dataset sintético (imágenes y anotaciones) en data/synthetic/:
+    .venv/bin/python scripts/download/download_dataset.py \
+      --include "synthetic/**" --output-dir data
+
 --include y --segmentation son excluyentes. Citar los patrones entre comillas.
 Conserva las rutas remotas: las máscaras quedan en
 data/raw/annotations/segmentation/masks/. Pasar esa ruta a preparación con --masks.

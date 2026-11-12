@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from ultralytics import YOLO
 
 from .base import BaseDetector, Detection
@@ -38,7 +39,7 @@ class YOLODetector(BaseDetector):
 
     def predict(
         self,
-        image: Path | str,
+        image: Path | str | np.ndarray,
         confidence: float,
         **kwargs: Any,
     ) -> list[Detection]:
@@ -55,11 +56,22 @@ class YOLODetector(BaseDetector):
                 vacía si no hay detecciones.
         """
         result = self.model.predict(
-            source=str(image),
+            source=str(image) if isinstance(image, (Path, str)) else image,
             conf=confidence,
             **kwargs,
         )[0]
 
+        return self._detections(result)
+
+    def predict_batch(self, images, confidence: float, **kwargs) -> list[list[Detection]]:
+        """Procesa arrays BGR en memoria con una sola llamada por lote."""
+        if not images:
+            return []
+        results = self.model.predict(source=images, conf=confidence, **kwargs)
+        return [self._detections(result) for result in results]
+
+    @staticmethod
+    def _detections(result) -> list[Detection]:
         boxes = result.boxes
         if boxes is None:
             return []

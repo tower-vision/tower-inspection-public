@@ -1,10 +1,14 @@
 from pathlib import Path
 
 from src.data.huggingface import download_dataset
+from src.utils.config import load_config
 
+from .prepare_crops import prepare_crops_from_config
 from .prepare_detection import prepare_detection
 from .prepare_segmentation import prepare_segmentation
 from .train import train
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def run_experiment(
@@ -15,7 +19,7 @@ def run_experiment(
     config: dict,
     device: str,
     metadata_path: Path = Path("data/annotations/detection/metadata.jsonl"),
-    masks_dir: Path = Path("data/annotations/segmentation/masks"),
+    masks_dir: Path | None = None,
     download: bool = False,
     repo_id: str = "tower-vision/tower-data",
     revision: str | None = None,
@@ -37,15 +41,20 @@ def run_experiment(
             segmentation; data se reemplaza por el YAML generado.
         device (str): Dispositivo de entrenamiento, por ejemplo, cpu, mps o 0.
         metadata_path (Path): Inventario JSONL usado cuando task es detection.
-        masks_dir (Path): Carpeta de máscaras SAM por torre usada cuando task es
-            segmentation.
+        masks_dir (Path | None): Reemplaza la raíz de máscaras del YAML de recortes;
+            en segmentación usa data/annotations/segmentation/masks si es None.
         download (bool): Si es True, descarga el dataset completo antes de prepararlo.
         repo_id (str): Repositorio de Hugging Face que se usa si download es True.
         revision (str | None): Rama, etiqueta o commit del dataset a descargar.
 
+    config.cropping apunta al YAML de recortes; null conserva la referencia de fotos
+    completas. Entrenamiento y evaluación trabajan sobre los recortes exportados.
+
     Returns:
         Path: Ruta al mejor checkpoint del entrenamiento.
     """
+    config = config.copy()
+    cropping = config.pop("cropping", None)
     task = config.get("task")
     if task not in {"detection", "segmentation"}:
         raise ValueError("task debe ser 'detection' o 'segmentation'.")
@@ -54,13 +63,35 @@ def run_experiment(
         download_dataset(repo_id=repo_id, output_dir=images_dir, revision=revision)
 
     if task == "detection":
-        data = prepare_detection(metadata_path, images_dir, output_dir)
+        if cropping:
+            crop_settings = load_config(ROOT / Path(cropping))["crop"]
+            if config.get("imgsz", 1024) != crop_settings["window"]:
+                raise ValueError(
+                    "imgsz debe coincidir con crop.window para conservar detalle."
+                )
+            data = prepare_crops_from_config(
+                ROOT / Path(cropping),
+                metadata_path=metadata_path,
+                images_dir=images_dir,
+                output_dir=output_dir,
+                **({"masks_dir": masks_dir} if masks_dir is not None else {}),
+            )
+            for split in ("train", "val"):
+                if not any((output_dir / "images" / split).glob("*.jpg")):
+                    raise ValueError(f"El dataset no tiene recortes de {split}.")
+        else:
+            data = prepare_detection(metadata_path, images_dir, output_dir)
     else:
-        data = prepare_segmentation(masks_dir, images_dir, output_dir)
+        data = prepare_segmentation(
+            masks_dir or ROOT / "data/annotations/segmentation/masks",
+            images_dir,
+            output_dir,
+        )
 
-    return train(
+    best = train(
         model_name=model_name,
         weights=weights,
         config={**config, "data": str(data)},
         device=device,
     )
+    return best

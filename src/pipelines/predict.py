@@ -10,9 +10,13 @@ def predict_images(
     output_dir: Path | str,
     imgsz: int,
     confidence: float,
+    *,
+    device: str = "cpu",
 ) -> Path:
     """
     Guarda imágenes con las predicciones dibujadas.
+
+    Cada archivo se procesa independientemente, incluidos los recortes.
 
     Args:
         model_name (str): Nombre del modelo de detección o segmentación.
@@ -60,6 +64,7 @@ def predict_images(
             image=image,
             confidence=confidence,
             imgsz=imgsz,
+            device=device,
             save=True,
             project=str(save_dir.parent),
             name=save_dir.name,

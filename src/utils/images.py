@@ -14,6 +14,27 @@ DERIVED_DIRECTORIES = {"crops", "crop", "masks", "labels", ".cache"}
 DERIVED_PREFIXES = ("camera_crop__", "video_frame__", "crop__", "mask__")
 
 
+def read_image(path: Path):
+    """Lee BGR sin orientación EXIF: la misma matriz usada por las anotaciones."""
+    import cv2
+
+    image = cv2.imread(str(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    if image is None:
+        raise OSError(f"No se pudo leer la imagen: {path}")
+    return image
+
+
+def write_image(path: Path, image, jpeg_quality=95) -> None:
+    """Escribe una imagen y comprueba el resultado de OpenCV."""
+    import cv2
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    options = [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality] if path.suffix.lower() in {".jpg", ".jpeg"} else []
+    if not cv2.imwrite(str(path), image, options):
+        raise OSError(f"No se pudo guardar la imagen: {path}")
+
+
 def prepare_images(
     image_dirs: list[Path], images_dir: Path, max_images: int | None = None
 ) -> dict[str, Any]:

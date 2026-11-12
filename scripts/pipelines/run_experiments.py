@@ -38,7 +38,7 @@ def main() -> None:
     parser.add_argument("--metadata", type=Path,
                         default=ROOT / "data/annotations/detection/metadata.jsonl")
     parser.add_argument("--masks", type=Path,
-                        default=ROOT / "data/annotations/segmentation/masks")
+                        help="Reemplaza la raíz de máscaras configurada.")
     parser.add_argument("--output", type=Path,
                         default=ROOT / "data/processed/experiments",
                         help="Carpeta donde se prepara un dataset por experimento.")

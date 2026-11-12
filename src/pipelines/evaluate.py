@@ -9,9 +9,12 @@ def evaluate_model(
     data: Path,
     split: str,
     imgsz: int,
+    device: str = "cpu",
 ) -> dict[str, float]:
     """
     Evalúa un modelo con el conjunto de datos indicado.
+
+    Las métricas corresponden a las imágenes del dataset, incluidos los recortes.
 
     Args:
         model_name (str): Nombre del modelo de detección o segmentación.
@@ -24,4 +27,4 @@ def evaluate_model(
         dict[str, float]: Métricas de precisión, recall, mAP50 y mAP50-95.
     """
     model = create_model(model_name, weights)
-    return model.evaluate(data=data, split=split, imgsz=imgsz)
+    return model.evaluate(data=data, split=split, imgsz=imgsz, device=device)

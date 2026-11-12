@@ -1,0 +1,24 @@
+# Rutas relativas a la raíz del proyecto. Salida nueva o vacía.
+metadata_path: data/annotations/detection/metadata.jsonl
+review_path: artifacts/boxes/metadata_review.json
+images_dir: data/raw
+masks_dir: data/annotations/segmentation/masks # null = grilla sin filtro
+output_dir: data/processed/crops_v2
+
+# Se recorta SIEMPRE a resolución original. Sin máscara se usa toda la grilla.
+crop:
+  window: 1024
+  stride: 768
+  dilate_px: 16
+  min_component_area_px: 100 # Área mínima a resolución original; 0 desactiva el filtro.
+
+# Solo train. Val/test conservan ventanas y etiquetan todo fragmento visible.
+training:
+  min_area_keep: 0.50
+  min_side: 4.0
+  add_cover_windows: true
+  neg_per_pos: 0.5
+  neg_min_empty: 2
+  seed: 0
+
+jpeg_quality: 95

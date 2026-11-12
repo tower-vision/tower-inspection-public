@@ -38,7 +38,7 @@ class BaseModel(ABC):
             **kwargs (Any): Opciones adicionales de inferencia, como imgsz o save.
 
         Returns:
-            list[Any]: Predicciones del modelo en las coordenadas de la imagen original.
+            list[Any]: Predicciones en coordenadas de la imagen de entrada.
         """
         ...
 

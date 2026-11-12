@@ -1,6 +1,7 @@
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 from ultralytics import YOLO
 
 from .base import BaseSegmenter, StructureMask
@@ -38,7 +39,7 @@ class YOLOSegmenter(BaseSegmenter):
 
     def predict(
         self,
-        image: Path | str,
+        image: Path | str | np.ndarray,
         confidence: float,
         **kwargs: Any,
     ) -> list[StructureMask]:
@@ -55,7 +56,7 @@ class YOLOSegmenter(BaseSegmenter):
                 vacía si no hay máscaras.
         """
         result = self.model.predict(
-            source=str(image),
+            source=str(image) if isinstance(image, (Path, str)) else image,
             conf=confidence,
             **kwargs,
         )[0]

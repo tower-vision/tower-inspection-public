@@ -4,6 +4,8 @@ from config.dataset import SPLIT_TOWERS
 from src.data.huggingface import download_dataset
 from src.preprocessing.detection import export_yolo
 
+ROOT = Path(__file__).resolve().parents[2]
+
 
 def prepare_detection(
     metadata_path: Path,
@@ -12,13 +14,15 @@ def prepare_detection(
     download: bool = False,
     repo_id: str = "tower-vision/tower-data",
     revision: str | None = None,
+    review_path: Path | None = ROOT / "artifacts/boxes/metadata_review.json",
 ) -> Path:
     """
     Exporta las imágenes y sus anotaciones al formato YOLO.
 
     Distribuye las imágenes en train, val y test según las torres definidas
     en ``config/dataset.py``. La carpeta de salida debe ser nueva o estar vacía.
-    Si download es True, primero descarga el dataset en images_dir.
+    Solo usa imágenes revisadas y conserva fotos completas. Para recortes usar
+    prepare_crops_from_config. Si download es True descarga primero.
 
     Args:
         metadata_path (Path): Inventario local de imágenes y anotaciones en JSONL.
@@ -45,4 +49,5 @@ def prepare_detection(
         images_dir=str(images_dir),
         split_towers=SPLIT_TOWERS,
         output_dir=str(output_dir),
+        review_path=review_path,
     )

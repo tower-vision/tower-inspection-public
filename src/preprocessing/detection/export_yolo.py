@@ -1,11 +1,14 @@
 """Exportación de imágenes y anotaciones al formato YOLO."""
 
+import json
 from pathlib import Path
 from shutil import copy2
+from tempfile import TemporaryDirectory
 
 import yaml
 from tqdm import tqdm
 
+from src.cropping.labels import load_annotations, select_records
 from .split import split_data
 from .validate import validate_metadata
 
@@ -17,12 +20,13 @@ def export_yolo(
     images_dir: str,
     split_towers: dict[str, list[str]],
     output_dir: str,
+    review_path: Path | None = None,
 ) -> Path:
     """
     Valida y exporta imágenes y cajas al formato YOLO de detección.
 
     Copia las imágenes conservando sus subcarpetas y normaliza las cajas a centro, ancho
-    y alto. Una imagen sin cajas produce un TXT vacío. No filtra por revisión y lanza
+    y alto. Una imagen revisada sin cajas produce un TXT vacío. Filtra por revisión y lanza
     ValueError si falla la validación del inventario.
 
     Args:
@@ -44,14 +48,24 @@ def export_yolo(
     images_dir = Path(images_dir).resolve()
     output_dir = Path(output_dir).resolve()
 
-    report = validate_metadata(metadata_path, str(images_dir))
+    records, skipped = select_records(load_annotations(Path(metadata_path), review_path), split_towers)
+    if not records:
+        raise ValueError("No hay imágenes revisadas en las torres seleccionadas.")
+    # Reutilizar el validador sobre las fotos seleccionadas: las excluidas no
+    # necesitan estar descargadas para preparar el experimento.
+    with TemporaryDirectory() as temporary:
+        selected = Path(temporary) / "selected.jsonl"
+        selected.write_text("".join(json.dumps(r)+"\n" for r in records), encoding="utf-8")
+        report = validate_metadata(str(selected), str(images_dir))
+        splits = split_data(str(selected), split_towers)
 
     if not report["valid"]:
         raise ValueError(f"Metadatos inválidos: {report['errors']}")
 
-    splits = split_data(metadata_path, split_towers)
-
     output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "selection.json").write_text(
+        json.dumps(dict(records=records, skipped=skipped), indent=2), encoding="utf-8",
+    )
 
     total = sum(len(records) for records in splits.values())
     with tqdm(total=total, desc="Exportando imágenes", unit="imagen") as progress:
