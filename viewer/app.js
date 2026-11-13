@@ -48,9 +48,9 @@ function updateNavigation(active = false, mode = viewer.navigationMode) {
   $('scene').classList.toggle('is-dragging', active);
   $('navigation-controls').classList.toggle('is-dragging', active);
   const help = active
-    ? pan ? 'Desplazando: la nube sigue el mouse. Soltá para terminar.' : 'Rotando alrededor del centro. ↔ giro · ↕ inclinación. Soltá para terminar.'
+    ? pan ? 'Desplazando: la nube sigue el mouse. Soltá para terminar.' : 'Girando en la dirección del mouse. Soltá para terminar.'
     : viewer.selectingCenter ? `Clic en un punto: elegir centro. Arrastrar: ${pan ? 'desplazar' : 'rotar'}. Esc: cancelar.`
-    : pan ? 'Arrastrá para mover la nube hacia donde llevás el mouse.' : 'Arrastrá para girar alrededor del centro. ↔ giro · ↕ inclinación.';
+    : pan ? 'Arrastrá para mover la nube hacia donde llevás el mouse.' : 'Arrastrá en la dirección del giro. Podés dar vueltas completas.';
   if ($('navigation-help').textContent !== help) $('navigation-help').textContent = help;
 }
 

@@ -14,7 +14,7 @@ from PIL import Image
 
 from src.cropping import CropConfig, Cropper
 from src.cropping.geometry import cut_window, grid_windows, transform_box, xywh_to_xyxy
-from src.cropping.labels import window_labels
+from src.cropping.labels import load_annotations, window_labels
 from src.cropping.structure import load_structure_mask, prepare_mask
 
 
@@ -54,6 +54,40 @@ def _boxes(ax, boxes, color="lime"):
                 (x1, y1), x2 - x1, y2 - y1, fill=False, edgecolor=color, linewidth=2
             )
         )
+
+
+def plot_synthetic_batch(synthetic_dir, n=6):
+    """Muestra hasta n imágenes sintéticas al azar con sus cajas y etiquetas."""
+    if n < 1:
+        raise ValueError("n debe ser positivo.")
+    synthetic_dir = Path(synthetic_dir)
+    records = list(
+        load_annotations(synthetic_dir / "synthetic_annotations.jsonl").values()
+    )
+    count = min(n, len(records))
+    if not count:
+        return
+    cols = min(3, count)
+    rows = (count + cols - 1) // cols
+    fig, axes = plt.subplots(
+        rows, cols, figsize=(5 * cols, 4.5 * rows),
+        layout="constrained", squeeze=False,
+    )
+    for ax, record in zip(axes.flat, random.sample(records, count)):
+        with Image.open(synthetic_dir / record["file_name"]) as image:
+            ax.imshow(image.convert("RGB"))
+        for x, y, w, h in record["objects"]["bbox"]:
+            ax.add_patch(
+                Rectangle((x, y), w, h, fill=False, edgecolor="lime", linewidth=2)
+            )
+            ax.text(x, y, "coating_loss", color="lime", fontsize=8, va="bottom")
+        ax.set_title(
+            f"{Path(record['file_name']).stem} · {len(record['objects']['bbox'])} cajas",
+            fontsize=9,
+        )
+    for ax in axes.flat:
+        ax.axis("off")
+    plt.show()
 
 
 def plot_splits(ann, masks_dir, split_towers):
@@ -522,11 +556,13 @@ def plot_segmentation_predictions(
     images_dir,
     n=6,
     imgsz=1024,
-    confidence=0.25,
+    confidence=0.55,
     seed=42,
     device="cpu",
 ):
-    """Predice una muestra reproducible y dibuja sus máscaras en una galería."""
+    """Galería reproducible con contornos y confianza por máscara e imagen."""
+    if n < 1:
+        raise ValueError("n debe ser al menos 1.")
     extensions = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
     images = sorted(
         p
@@ -538,16 +574,52 @@ def plot_segmentation_predictions(
             f"Se necesitan {n} imágenes en {images_dir}; hay {len(images)}."
         )
     sample = random.Random(seed).sample(images, n)
+    columns = min(n, 3)
+    rows = (n + columns - 1) // columns
+    width = max(6, 4.4 * columns)
+    aspects = []
+    for path in sample:
+        with Image.open(path) as photo:
+            aspects.append(photo.height / photo.width)
+    panel_width = width * 0.93 / (columns + 0.12 * (columns - 1))
+    row_heights = [
+        panel_width * max(aspects[start:start + columns])
+        for start in range(0, n, columns)
+    ]
+    gap = 0.7
+    height = sum(row_heights) + gap * (rows - 1) + 1.9
     fig, axes = plt.subplots(
-        (n + 2) // 3,
-        3,
-        figsize=(12, 4 * ((n + 2) // 3)),
-        layout="constrained",
-        squeeze=False,
+        rows, columns, figsize=(width, height), squeeze=False,
+        gridspec_kw={"height_ratios": row_heights},
+        facecolor="#f7f9fc",
+    )
+    fig.subplots_adjust(
+        left=0.035, right=0.965, bottom=0.5 / height,
+        top=1 - 1.4 / height,
+        hspace=gap / np.mean(row_heights), wspace=0.12,
+    )
+    fig.suptitle(
+        "Predicciones de segmentación",
+        x=0.035, y=1 - 0.18 / height, ha="left", va="top",
+        fontsize=18, fontweight="bold", color="#1e293b",
+    )
+    fig.text(
+        0.035, 1 - 0.63 / height,
+        f"{n} {'imagen' if n == 1 else 'imágenes'} · "
+        f"confianza ≥ {confidence:.0%} · entrada {imgsz} px",
+        fontsize=10, color="#64748b", va="top",
+    )
+    fig.legend(
+        handles=[Patch(
+            facecolor=(0.08, 0.72, 0.65, 0.24), edgecolor="#2dd4bf",
+            label="Estructura predicha",
+        )],
+        loc="upper left", bbox_to_anchor=(0.03, 1 - 0.86 / height),
+        frameon=False, fontsize=9, labelcolor="#475569", borderaxespad=0,
     )
     for ax in axes.flat:
         ax.axis("off")
-    for ax, path in zip(axes.flat, sample):
+    for index, (ax, path) in enumerate(zip(axes.flat, sample), start=1):
         predictions = model.predict(
             image=path,
             confidence=confidence,
@@ -558,21 +630,56 @@ def plot_segmentation_predictions(
         )
         with Image.open(path) as photo:
             ax.imshow(photo.convert("RGB"))
+            image_width, image_height = photo.size
+        # Fija los límites para que los polígonos no alteren el encuadre.
+        ax.set_xlim(-0.5, image_width - 0.5)
+        ax.set_ylim(image_height - 0.5, -0.5)
+        ax.set_anchor("N")
         for prediction in predictions:
             ax.add_patch(
                 Polygon(
                     prediction.polygon,
                     closed=True,
-                    facecolor="#14b8a6",
-                    edgecolor="#0f766e",
-                    alpha=0.4,
-                    linewidth=0.8,
+                    facecolor=(0.08, 0.72, 0.65, 0.24),
+                    edgecolor="#2dd4bf",
+                    linewidth=1.25,
+                    joinstyle="round",
                 )
+            )
+            x, y = np.mean(prediction.polygon, axis=0)
+            ax.text(
+                x, y, f"{prediction.confidence:.1%}",
+                ha="center", va="center", fontsize=8, fontweight="bold",
+                color="white", zorder=5, clip_on=True,
+                bbox=dict(
+                    boxstyle="round,pad=0.3", facecolor="#0f172a",
+                    edgecolor="#2dd4bf", linewidth=0.8, alpha=0.9,
+                ),
             )
         count = len(predictions)
         name = path.name
-        if len(name) > 45:
-            name = f"{name[:24]}…{name[-18:]}"
-        ax.set_title(f"{name}\n{count} máscara{'s' if count != 1 else ''}", fontsize=8)
-    fig.suptitle(f"Segmentación predicha · {n} imágenes · conf ≥ {confidence}")
+        if len(name) > 34:
+            name = f"{name[:18]}…{name[-13:]}"
+        ax.set_title(
+            f"{index:02d}  {name}", loc="left", pad=10,
+            fontsize=9, fontweight="bold", color="#334155",
+        )
+        ax.text(
+            0.035, 0.965,
+            f"{count} máscara{'s' if count != 1 else ''}" if count else "Sin máscaras",
+            transform=ax.transAxes, va="top", fontsize=9,
+            fontweight="bold", color="white",
+            bbox=dict(
+                boxstyle="round,pad=0.4", facecolor="#0f172a",
+                edgecolor="none", alpha=0.85,
+            ),
+        )
+        detail = (
+            f"Confianza media {np.mean([p.confidence for p in predictions]):.1%}"
+            if count else "Sin predicciones sobre el umbral"
+        )
+        ax.text(
+            0, -0.035, detail, transform=ax.transAxes, va="top",
+            fontsize=9, color="#0f766e" if count else "#64748b",
+        )
     plt.show()

@@ -11,18 +11,14 @@ function shader(gl, type, source) {
 const vertexShader = `
 attribute vec3 a_position;
 attribute vec3 a_color;
-uniform vec2 u_angle;
+uniform mat3 u_rotation;
 uniform vec2 u_pan;
 uniform float u_distance;
 uniform float u_aspect;
 uniform float u_size;
 varying vec3 v_color;
 void main() {
-  float cy = cos(u_angle.x), sy = sin(u_angle.x);
-  float cx = cos(u_angle.y), sx = sin(u_angle.y);
-  vec3 p = vec3(cy*a_position.x + sy*a_position.z, a_position.y,
-                -sy*a_position.x + cy*a_position.z);
-  p = vec3(p.x, cx*p.y - sx*p.z, sx*p.y + cx*p.z);
+  vec3 p = u_rotation * a_position;
   p.xy += u_pan;
   float depth = u_distance - p.z;
   // Perspectiva de 45 grados; distancias normalizadas alrededor del centro.
@@ -54,13 +50,13 @@ export class PointViewer {
     gl.deleteShader(vs); gl.deleteShader(fs);
     if (!gl.getProgramParameter(this.program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(this.program));
     this.locations = {};
-    for (const name of ['angle', 'pan', 'distance', 'aspect', 'size', 'round']) this.locations[name] = gl.getUniformLocation(this.program, `u_${name}`);
+    for (const name of ['rotation', 'pan', 'distance', 'aspect', 'size', 'round']) this.locations[name] = gl.getUniformLocation(this.program, `u_${name}`);
     this.positionLocation = gl.getAttribLocation(this.program, 'a_position');
     this.colorLocation = gl.getAttribLocation(this.program, 'a_color');
     this.buffers = {};
     this.count = 0; this.visible = 0; this.cameraCount = 0;
     this.center = [0, 0, 0]; this.scale = 1;
-    this.yaw = .35; this.pitch = .18; this.distance = 3.4; this.pan = [0, 0];
+    this.resetRotation(); this.distance = 3.4; this.pan = [0, 0];
     this.pointSize = 2; this.showCameras = true; this.showCenter = true; this.showSphere = true; this.clipping = false;
     this.navigationMode = 'rotate';
     this.onFrame = onFrame; this.queued = false;
@@ -133,15 +129,14 @@ export class PointViewer {
   /** Cambia el pivote y reordena el recorte conservando la vista en pantalla. */
   setCenter(center) {
     const oldCenter = this.center, oldScale = this.scale;
-    const { yaw, pitch, distance } = this, pan = [...this.pan];
+    const { orientation, distance } = this, pan = [...this.pan];
     this.setCloud(this.cloud, this.cameras, this.up, center);
     const ratio = oldScale / this.scale;
     const delta = this.basis.map(axis => axis.reduce((sum, value, j) => sum + (oldCenter[j] - center[j]) * value, 0) / this.scale);
-    const x = Math.cos(yaw) * delta[0] + Math.sin(yaw) * delta[2];
-    const z = -Math.sin(yaw) * delta[0] + Math.cos(yaw) * delta[2];
-    this.yaw = yaw; this.pitch = pitch;
-    this.pan = [pan[0] * ratio - x, pan[1] * ratio - (Math.cos(pitch) * delta[1] - Math.sin(pitch) * z)];
-    this.distance = distance * ratio + Math.sin(pitch) * delta[1] + Math.cos(pitch) * z;
+    this.orientation = orientation;
+    const [x, y, z] = this.rotatePoint(delta);
+    this.pan = [pan[0] * ratio - x, pan[1] * ratio - y];
+    this.distance = distance * ratio + z;
     this.invalidate();
   }
 
@@ -150,13 +145,14 @@ export class PointViewer {
     const rect = this.canvas.getBoundingClientRect();
     if (!rect.width || !rect.height) return null;
     const mouseX = clientX - rect.left, mouseY = clientY - rect.top;
-    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw), cx = Math.cos(this.pitch), sx = Math.sin(this.pitch);
+    const r = this.rotationMatrix;
     const factor = rect.height * 2.41421356 / 2;
     let best = -1, bestDistance = Math.max(8, this.pointSize / 2) ** 2, bestDepth = Infinity;
     for (let i = 0; i < this.visible; i++) {
       const p = this.normalizedPositions, j = i * 3;
-      const x = cy * p[j] + sy * p[j + 2], z = -sy * p[j] + cy * p[j + 2];
-      const y = cx * p[j + 1] - sx * z, depth = this.distance - (sx * p[j + 1] + cx * z);
+      const x = r[0] * p[j] + r[3] * p[j + 1] + r[6] * p[j + 2];
+      const y = r[1] * p[j] + r[4] * p[j + 1] + r[7] * p[j + 2];
+      const depth = this.distance - (r[2] * p[j] + r[5] * p[j + 1] + r[8] * p[j + 2]);
       if (depth < .001 || depth > 10000) continue;
       const screenX = rect.width / 2 + (x + this.pan[0]) * factor / depth;
       const screenY = rect.height / 2 - (y + this.pan[1]) * factor / depth;
@@ -195,13 +191,45 @@ export class PointViewer {
 
   /** Encuadra los puntos visibles alrededor del centro de recorte. */
   fit(reset = false) {
-    if (reset) { this.yaw = .35; this.pitch = .18; }
+    if (reset) this.resetRotation();
     this.pan = [0, 0];
     const typicalIndex = Math.max(0, Math.min(this.visible - 1, Math.floor(this.visible * .98)));
     const extent = this.visible ? Math.sqrt(this.distances[typicalIndex]) / this.scale : .1;
     const aspect = this.canvas.clientWidth / Math.max(1, this.canvas.clientHeight);
     this.distance = Math.max(.01, extent * 2.9 / Math.min(1, aspect));
     this.invalidate();
+  }
+
+  resetRotation() {
+    this.orientation = [0, 0, 0, 1];
+    this.rotate(.35, 0); this.rotate(0, .18);
+  }
+
+  /** Acumula el giro sobre los ejes de pantalla, sin topes ni polos. */
+  rotate(horizontal, vertical) {
+    const angle = Math.hypot(horizontal, vertical);
+    if (!angle) return;
+    const factor = Math.sin(angle / 2) / angle;
+    const ax = vertical * factor, ay = horizontal * factor, aw = Math.cos(angle / 2);
+    const [x, y, z, w] = this.orientation;
+    // Premultiplicar mantiene los ejes del gesto independientes de la orientación.
+    const next = [aw*x + ax*w + ay*z, aw*y + ay*w - ax*z,
+      aw*z + ax*y - ay*x, aw*w - ax*x - ay*y];
+    const norm = Math.hypot(...next);
+    this.orientation = next.map(value => value / norm);
+  }
+
+  /** Matriz en orden de columnas, compartida por WebGL y la selección de puntos. */
+  get rotationMatrix() {
+    const [x, y, z, w] = this.orientation;
+    return [1 - 2*(y*y + z*z), 2*(x*y + z*w), 2*(x*z - y*w),
+      2*(x*y - z*w), 1 - 2*(x*x + z*z), 2*(y*z + x*w),
+      2*(x*z + y*w), 2*(y*z - x*w), 1 - 2*(x*x + y*y)];
+  }
+
+  rotatePoint(point) {
+    const r = this.rotationMatrix;
+    return [0, 1, 2].map(i => r[i]*point[0] + r[i + 3]*point[1] + r[i + 6]*point[2]);
   }
 
   bindNavigation() {
@@ -240,8 +268,7 @@ export class PointViewer {
         this.pan[0] += dx * factor; this.pan[1] -= dy * factor;
       } else {
         const sensitivity = Math.PI / Math.max(1, Math.min(canvas.clientWidth, canvas.clientHeight));
-        this.yaw += dx * sensitivity;
-        this.pitch = Math.max(-Math.PI / 2 + .01, Math.min(Math.PI / 2 - .01, this.pitch + dy * sensitivity));
+        this.rotate(dx * sensitivity, dy * sensitivity);
       }
       notify(true, event);
       drag.x = event.clientX; drag.y = event.clientY; this.invalidate();
@@ -268,10 +295,10 @@ export class PointViewer {
       if (!this.count) return;
       if (event.key === 'Escape') finish();
       if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', '+', '-', 'f', 'r'].includes(event.key)) event.preventDefault();
-      if (event.key === 'ArrowLeft') this.yaw -= .1;
-      if (event.key === 'ArrowRight') this.yaw += .1;
-      if (event.key === 'ArrowUp') this.pitch = Math.max(-Math.PI / 2 + .01, this.pitch - .1);
-      if (event.key === 'ArrowDown') this.pitch = Math.min(Math.PI / 2 - .01, this.pitch + .1);
+      if (event.key === 'ArrowLeft') this.rotate(-.1, 0);
+      if (event.key === 'ArrowRight') this.rotate(.1, 0);
+      if (event.key === 'ArrowUp') this.rotate(0, -.1);
+      if (event.key === 'ArrowDown') this.rotate(0, .1);
       if (event.key === '+') this.distance *= .9;
       if (event.key === '-') this.distance *= 1.1;
       if (event.key === 'f') this.fit();
@@ -295,7 +322,7 @@ export class PointViewer {
     if (!this.count) return;
     gl.useProgram(this.program);
     const u = this.locations;
-    gl.uniform2f(u.angle, this.yaw, this.pitch); gl.uniform2f(u.pan, ...this.pan);
+    gl.uniformMatrix3fv(u.rotation, false, this.rotationMatrix); gl.uniform2f(u.pan, ...this.pan);
     gl.uniform1f(u.distance, this.distance); gl.uniform1f(u.aspect, width / Math.max(1, height));
     gl.uniform1f(u.size, this.pointSize * dpr); gl.uniform1i(u.round, true);
     this.bindPosition('points');
