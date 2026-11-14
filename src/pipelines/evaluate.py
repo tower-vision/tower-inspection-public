@@ -26,5 +26,5 @@ def evaluate_model(
     Returns:
         dict[str, float]: Métricas de precisión, recall, mAP50 y mAP50-95.
     """
-    model = create_model(model_name, weights)
+    model = create_model(model_name, weights, device=device)
     return model.evaluate(data=data, split=split, imgsz=imgsz, device=device)

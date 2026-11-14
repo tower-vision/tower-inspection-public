@@ -1,4 +1,4 @@
-"""Prepara imágenes recortadas y etiquetas YOLO usando la configuración de crop."""
+"""Prepara recortes SAHI y etiquetas YOLO conservando las reglas de entrenamiento."""
 
 import csv
 import hashlib
@@ -87,6 +87,12 @@ def _export_crops(
             drop_reason=candidate["drop_reason"],
             n_boxes=len(candidate["lines"]),
             mask_status=plan.mask_status,
+            x0=w.x0,
+            y0=w.y0,
+            width=w.width,
+            height=w.height,
+            output_width=w.output_width,
+            output_height=w.output_height,
         )
 
 
@@ -150,6 +156,10 @@ def prepare_crops(
         )
     metadata = output_dir / "metadata"
     metadata.mkdir()
+    (metadata / "crop.yaml").write_text(
+        yaml.safe_dump({"crop": vars(cropper.config)}, sort_keys=False),
+        encoding="utf-8",
+    )
     _write_csv(metadata / "crops.csv", rows, list(rows[0]))
     _write_csv(metadata / "skipped.csv", skipped, ["file_name", "reason"])
     data = dict(

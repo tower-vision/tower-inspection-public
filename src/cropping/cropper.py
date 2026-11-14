@@ -1,4 +1,4 @@
-"""Selector de ventanas sin anotaciones: la misma política en train e inferencia."""
+"""Recortes SAHI con selección por estructura, compartidos por train e inferencia."""
 
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,8 +13,8 @@ DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "config/crops/config.yaml
 
 @dataclass(frozen=True)
 class CropConfig:
-    window: int
-    stride: int
+    window: int | None
+    stride: int | None
     dilate_px: int
     min_component_area_px: int = 100
 
@@ -23,10 +23,15 @@ class CropConfig:
         return cls(**load_config(path)["crop"])
 
     def __post_init__(self):
-        if any(type(v) is not int or v <= 0 for v in (self.window, self.stride)):
-            raise ValueError("window y stride deben ser enteros positivos.")
-        if self.stride > self.window:
-            raise ValueError("stride no puede superar window.")
+        if (self.window is None) != (self.stride is None):
+            raise ValueError(
+                "window y stride deben ser ambos null o enteros positivos."
+            )
+        if self.window is not None:
+            if any(type(v) is not int or v <= 0 for v in (self.window, self.stride)):
+                raise ValueError("window y stride deben ser enteros positivos.")
+            if self.stride > self.window:
+                raise ValueError("stride no puede superar window.")
         if type(self.dilate_px) is not int or self.dilate_px < 0:
             raise ValueError("dilate_px debe ser un entero no negativo.")
         if (
@@ -68,7 +73,7 @@ class Cropper:
     def extract(self, image, window: Window):
         return cut_window(image, window)
 
-    def crop(self, image, structure_mask):
+    def crop(self, image, structure_mask=None):
         """Entrega los recortes BGR como entrada al detector, sin coordenadas inversas."""
         for window in self.plan(image.shape[:2], structure_mask).windows:
             yield self.extract(image, window)

@@ -14,7 +14,7 @@ from src.cropping import CropConfig, Cropper
 from src.cropping.geometry import (
     cut_window, grid_windows, make_window, transform_box,
 )
-from src.cropping.inference import predict_crops
+from src.cropping.inference import predict_sliced
 from src.cropping.labels import (
     TrainingCropConfig, extra_windows_for_uncovered, load_annotations,
     select_records, window_labels,
@@ -302,13 +302,15 @@ class DatasetTests(unittest.TestCase):
         data = self.prepare()
         config_path = self.root / "crop.yaml"
         config_path.write_text("crop:\n  window: 8\n  stride: 8\n  dilate_px: 0\n")
-        config = dict(task="detection", cropping=str(config_path), imgsz=8)
+        # La resolución del detector puede diferir de la ventana SAHI.
+        config = dict(task="detection", cropping=str(config_path), imgsz=16)
         with patch("src.pipelines.run_experiment.prepare_crops_from_config", return_value=data) as prepare, \
              patch("src.pipelines.run_experiment.train", return_value=Path("best.pt")) as train:
             best = run_experiment("yolo-det", "fake.pt", self.raw, data.parent, config, "cpu")
         self.assertEqual(best, Path("best.pt"))
         prepare.assert_called_once()
         self.assertNotIn("cropping", train.call_args.kwargs["config"])
+        self.assertEqual(train.call_args.kwargs["config"]["imgsz"], 16)
         self.assertEqual(config["cropping"], str(config_path))
 
     def test_image_write_failure_is_checked(self):
@@ -323,11 +325,10 @@ class CropPipelineTests(unittest.TestCase):
         from src.utils.config import load_config
         self.assertEqual(Cropper().config, CropConfig(**load_config(DEFAULT_CONFIG)["crop"]))
 
-    def test_segmented_crops_keep_predictions_local_and_stream_batches(self):
+    def test_segmented_crops_return_global_boxes_and_stream_batches(self):
         from src.cropping.structure import mask_from_polygons
         image = np.zeros((8, 24, 3), np.uint8)
         mask = mask_from_polygons([[(1, 1), (22, 1), (22, 6), (1, 6)]], (8, 24))
-        crops = Cropper(CropConfig(8, 8, 0)).crop(image, mask)
 
         class Detector:
             sizes = []
@@ -337,19 +338,22 @@ class CropPipelineTests(unittest.TestCase):
                 return [[Detection((1, 1, 4, 5), .9, 0)] for _ in images]
 
         detector = Detector()
-        results = list(predict_crops(detector, crops, batch_size=2))
+        results = predict_sliced(
+            detector, image, mask, crop_config=CropConfig(8, 8, 0), batch_size=2
+        )
         self.assertEqual(detector.sizes, [2, 1])
         self.assertEqual(detector.imgsz, 8)
         self.assertEqual(len(results), 3)
-        for crop, detections in results:
-            self.assertEqual(crop.shape, (8, 8, 3))
-            self.assertEqual(detections[0].bbox, (1, 1, 4, 5))
+        self.assertEqual(
+            sorted(item.bbox for item in results),
+            [(1, 1, 4, 5), (9, 1, 12, 5), (17, 1, 20, 5)],
+        )
 
-    def test_empty_crop_stream_does_not_call_detector(self):
+    def test_empty_detections_return_empty_list(self):
         class Detector:
             def predict_batch(self, *args, **kwargs):
-                raise AssertionError("No debería llamarse sin recortes")
-        self.assertEqual(list(predict_crops(Detector(), iter([]))), [])
+                return [[]]
+        self.assertEqual(predict_sliced(Detector(), np.zeros((8, 8, 3), np.uint8)), [])
 
 
 if __name__ == "__main__":

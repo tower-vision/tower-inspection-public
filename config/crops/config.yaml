@@ -2,10 +2,12 @@
 metadata_path: data/annotations/detection/metadata.jsonl
 review_path: artifacts/boxes/metadata_review.json
 images_dir: data/raw
-masks_dir: data/annotations/segmentation/masks # null = grilla sin filtro
-output_dir: data/processed/crops_v2
+masks_dir: data/annotations/segmentation/outline_v1/masks # Contorno de torre del frente; null = sin filtro.
+output_dir: data/processed/crops_sahi
 
-# Se recorta SIEMPRE a resolución original. Sin máscara se usa toda la grilla.
+# SAHI genera las ventanas sobre los píxeles originales. Sin máscara usa toda la grilla.
+# window: null y stride: null = tamaño y solapamiento automáticos según cada foto.
+# La resolución de entrada del detector (imgsz/resolution) se configura por separado.
 crop:
   window: 1024
   stride: 768

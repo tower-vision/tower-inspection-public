@@ -1,5 +1,5 @@
 r"""Exporta fotos y máscaras SAM como YOLO de clase structure.
-Desde la raíz, usar data/annotations/segmentation/masks/ y data/raw/:
+Desde la raíz, usar los contornos revisados de outline_v1/masks y data/raw/:
     .venv/bin/python scripts/pipelines/segmentation/prepare_dataset.py
 
 Usar las máscaras obtenidas con download_dataset.py --segmentation:
@@ -11,14 +11,14 @@ Copiar fotos en vez de crear enlaces relativos:
     .venv/bin/python scripts/pipelines/segmentation/prepare_dataset.py \
       --image-mode copy --output data/processed/yolo_seg_copy
 
-La salida debe ser nueva o vacía; por defecto, data/processed/yolo_seg/.
+La salida debe ser nueva o vacía; por defecto, data/processed/yolo_seg_outline/.
 Genera images/, labels/ y data.yaml con el reparto de config/dataset.py.
 Los enlaces necesitan las fotos originales. Ver opciones con --help.
 """
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
@@ -31,10 +31,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--masks", type=Path,
-                        default=ROOT / "data/annotations/segmentation/masks")
+    parser.add_argument(
+        "--masks",
+        type=Path,
+        default=ROOT / "data/annotations/segmentation/outline_v1/masks",
+    )
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
-    parser.add_argument("--output", type=Path, default=ROOT / "data/processed/yolo_seg")
+    parser.add_argument(
+        "--output", type=Path, default=ROOT / "data/processed/yolo_seg_outline"
+    )
     parser.add_argument("--image-mode", choices=("symlink", "copy"), default="symlink")
     args = parser.parse_args()
     try:

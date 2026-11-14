@@ -241,8 +241,8 @@ def plot_crops(example, images_dir, masks_dir, cfg):
         axes[0].add_patch(
             Rectangle(
                 (w.x0, w.y0),
-                window,
-                window,
+                w.width,
+                w.height,
                 fill=False,
                 edgecolor="#bbbbbb",
                 linewidth=0.7,
@@ -252,8 +252,8 @@ def plot_crops(example, images_dir, masks_dir, cfg):
         axes[0].add_patch(
             Rectangle(
                 (w.x0, w.y0),
-                window,
-                window,
+                w.width,
+                w.height,
                 fill=False,
                 edgecolor="#40c878",
                 linewidth=1.2,
@@ -262,14 +262,14 @@ def plot_crops(example, images_dir, masks_dir, cfg):
     axes[0].add_patch(
         Rectangle(
             (selected.x0, selected.y0),
-            window,
-            window,
+            selected.width,
+            selected.height,
             fill=False,
             edgecolor="cyan",
             linewidth=3,
         )
     )
-    axes[0].set_title(f"Grilla por estructura · {len(windows)} ventanas")
+    axes[0].set_title(f"SAHI por estructura · {len(windows)} ventanas")
     # Mantener el encuadre original aunque haya padding en alguna ventana.
     axes[0].set(xlim=(-0.5, width - 0.5), ylim=(height - 0.5, -0.5))
     axes[1].imshow(cut_window(image, selected))
@@ -284,11 +284,14 @@ def plot_crops(example, images_dir, masks_dir, cfg):
         visible = (
             max(x1 - selected.x0, 0),
             max(y1 - selected.y0, 0),
-            min(x2 - selected.x0, window - selected.pad_right),
-            min(y2 - selected.y0, window - selected.pad_bottom),
+            min(x2 - selected.x0, selected.width),
+            min(y2 - selected.y0, selected.height),
         )
         _boxes(axes[1], [visible], colors[status])
-    axes[1].set_title(f"Recorte {window}² · origen ({selected.x0}, {selected.y0})")
+    axes[1].set_title(
+        f"Recorte {selected.output_width} × {selected.output_height}"
+        f" · origen ({selected.x0}, {selected.y0})"
+    )
     axes[0].legend(
         handles=[
             Patch(color="#40c878", label="Toca estructura"),
@@ -316,6 +319,7 @@ def plot_crops(example, images_dir, masks_dir, cfg):
 
 def plot_model_inputs(example, images_dir, masks_dir, cfg, imgsz=1024):
     """Muestra entradas RGB / 255 y etiquetas del recorte, sin inferencia."""
+    imgsz = imgsz or 1024
     image, mask, boxes = _load_example(example, images_dir, masks_dir)
     _, selected, labels = _select_crop(image, mask, boxes, cfg)
     crop = cut_window(image, selected)

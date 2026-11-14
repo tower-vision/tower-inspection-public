@@ -1,15 +1,38 @@
-base: base.yaml
+base: base_yolo.yaml
 
 experiments:
   - name: yolo11m_det_1024_seed42
+    model_name: yolo-det
     model: yolo11m.pt
   - name: yolo26m_det_1024_seed42
+    model_name: yolo-det
     model: yolo26m.pt
   - name: yolo11l_det_1024_seed42
+    model_name: yolo-det
     model: yolo11l.pt
   - name: yolo26l_det_1024_seed42
+    model_name: yolo-det
     model: yolo26l.pt
   - name: yolo11x_det_1024_seed42
+    model_name: yolo-det
     model: yolo11x.pt
   - name: yolo26x_det_1024_seed42
+    model_name: yolo-det
     model: yolo26x.pt
+
+  # RF-DETR: tres tamaños a la misma resolución que YOLO y con base propia.
+  - name: rfdetr_small_det_1024_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-det
+    model: rfdetr-small
+    output_dir: artifacts/detection/rfdetr_small_det_1024_seed42
+  - name: rfdetr_medium_det_1024_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-det
+    model: rfdetr-medium
+    output_dir: artifacts/detection/rfdetr_medium_det_1024_seed42
+  - name: rfdetr_large_det_1024_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-det
+    model: rfdetr-large
+    output_dir: artifacts/detection/rfdetr_large_det_1024_seed42

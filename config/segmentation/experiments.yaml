@@ -1,15 +1,38 @@
-base: base.yaml
+base: base_yolo.yaml
 
 experiments:
-  - name: yolo11m_seg_1024_seed42
+  - name: yolo11m_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo11m-seg.pt
-  - name: yolo26m_seg_1024_seed42
+  - name: yolo26m_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo26m-seg.pt
-  - name: yolo11l_seg_1024_seed42
+  - name: yolo11l_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo11l-seg.pt
-  - name: yolo26l_seg_1024_seed42
+  - name: yolo26l_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo26l-seg.pt
-  - name: yolo11x_seg_1024_seed42
+  - name: yolo11x_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo11x-seg.pt
-  - name: yolo26x_seg_1024_seed42
+  - name: yolo26x_seg_1056_seed42
+    model_name: yolo-seg
     model: yolo26x-seg.pt
+
+  # Resolución compartida: 1056 es múltiplo de 24 y de 32.
+  - name: rfdetr_medium_seg_1056_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-seg
+    model: rfdetr-seg-medium
+    output_dir: artifacts/segmentation/rfdetr_medium_seg_1056_seed42
+  - name: rfdetr_large_seg_1056_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-seg
+    model: rfdetr-seg-large
+    output_dir: artifacts/segmentation/rfdetr_large_seg_1056_seed42
+  - name: rfdetr_xlarge_seg_1056_seed42
+    base: base_rfdetr.yaml
+    model_name: rfdetr-seg
+    model: rfdetr-seg-xlarge
+    output_dir: artifacts/segmentation/rfdetr_xlarge_seg_1056_seed42

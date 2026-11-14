@@ -1,10 +1,12 @@
-"""Geometría de ventanas y cajas xyxy; coordenadas de borde, sin rotar EXIF."""
+"""Ventanas y anotaciones SAHI; coordenadas de borde, sin rotar EXIF."""
 
-import math
 from dataclasses import dataclass
+from math import nextafter
 
 import cv2
 import numpy as np
+from sahi.slicing import get_slice_bboxes
+from sahi.utils.coco import CocoAnnotation
 
 
 @dataclass(frozen=True)
@@ -13,37 +15,33 @@ class Window:
     y0: int
     width: int
     height: int
-    size: int
+    size: int | None = None
 
     def __post_init__(self):
         if any(type(v) is not int or v < 0 for v in (self.x0, self.y0)):
             raise ValueError("El origen debe tener coordenadas enteras no negativas.")
         if (
-            any(
-                type(v) is not int or v <= 0
-                for v in (self.width, self.height, self.size)
-            )
-            or max(self.width, self.height) > self.size
+            any(type(v) is not int or v <= 0 for v in (self.width, self.height))
+            or self.size is not None
+            and (type(self.size) is not int or self.size < max(self.width, self.height))
         ):
             raise ValueError("La región válida debe estar contenida en la ventana.")
 
     @property
     def pad_right(self) -> int:
-        return self.size - self.width
+        return self.output_width - self.width
 
     @property
     def pad_bottom(self) -> int:
-        return self.size - self.height
+        return self.output_height - self.height
 
+    @property
+    def output_width(self) -> int:
+        return self.size or self.width
 
-def grid_origins(length: int, window: int, stride: int) -> list[int]:
-    """Cubre un eje completo, anclando la última ventana al borde."""
-    if any(type(v) is not int or v <= 0 for v in (length, window, stride)):
-        raise ValueError("Dimensión, ventana y paso deben ser enteros positivos.")
-    if stride > window:
-        raise ValueError("El paso no puede superar la ventana: dejaría huecos.")
-    last = max(length - window, 0)
-    return sorted({min(i * stride, last) for i in range(math.ceil(last / stride) + 1)})
+    @property
+    def output_height(self) -> int:
+        return self.size or self.height
 
 
 def make_window(x0: int, y0: int, width: int, height: int, size: int) -> Window:
@@ -52,12 +50,29 @@ def make_window(x0: int, y0: int, width: int, height: int, size: int) -> Window:
     return Window(x0, y0, min(size, width - x0), min(size, height - y0), size)
 
 
-def grid_windows(width: int, height: int, window: int, stride: int) -> list[Window]:
-    return [
-        make_window(x, y, width, height, window)
-        for y in grid_origins(height, window, stride)
-        for x in grid_origins(width, window, stride)
-    ]
+def grid_windows(
+    width: int, height: int, window: int | None, stride: int | None
+) -> list[Window]:
+    """SAHI genera la grilla; window=stride=None activa su selección automática."""
+    if any(type(v) is not int or v <= 0 for v in (width, height)):
+        raise ValueError("Las dimensiones deben ser enteros positivos.")
+    if (window is None) != (stride is None):
+        raise ValueError("window y stride deben ser ambos null o enteros positivos.")
+    if window is not None and (
+        any(type(v) is not int or v <= 0 for v in (window, stride)) or stride > window
+    ):
+        raise ValueError("window y stride deben ser positivos y stride <= window.")
+    # SAHI trunca overlap * window; evita perder un píxel por redondeo flotante.
+    overlap = nextafter((window - stride) / window, 1.0) if window is not None else 0.2
+    boxes = get_slice_bboxes(
+        image_height=height,
+        image_width=width,
+        slice_height=window,
+        slice_width=window,
+        overlap_height_ratio=overlap,
+        overlap_width_ratio=overlap,
+    )
+    return [Window(x1, y1, x2 - x1, y2 - y1, window) for x1, y1, x2, y2 in boxes]
 
 
 def cut_window(image: np.ndarray, window: Window) -> np.ndarray:
@@ -94,26 +109,28 @@ def transform_box(box, window: Window, min_area_keep=0.5, min_side=4.0):
     La fracción corresponde al área de la caja, no a una máscara del daño.
     """
     x1, y1, x2, y2 = box
-    left, top = max(x1, window.x0), max(y1, window.y0)
-    right = min(x2, window.x0 + window.width)
-    bottom = min(y2, window.y0 + window.height)
-    if right <= left or bottom <= top:
+    annotation = CocoAnnotation.from_coco_bbox(
+        bbox=[x1, y1, x2 - x1, y2 - y1], category_id=0, category_name="coating_loss"
+    )
+    sliced = annotation.get_sliced_coco_annotation(
+        [window.x0, window.y0, window.x0 + window.width, window.y0 + window.height]
+    )
+    if sliced.area <= 0:
         return None
-    area = (x2 - x1) * (y2 - y1)
-    intersection = (right - left) * (bottom - top)
-    if intersection >= area - 1e-6:
+    left, top, width, height = sliced.bbox
+    if sliced.area >= annotation.area - 1e-6:
         status = "full"
     elif (
-        intersection / area >= min_area_keep
-        and min(right - left, bottom - top) >= min_side
+        sliced.area / annotation.area >= min_area_keep
+        and min(width, height) >= min_side
     ):
         status = "truncated"
     else:
         status = "reject"
     return (
-        left - window.x0,
-        top - window.y0,
-        right - window.x0,
-        bottom - window.y0,
+        left,
+        top,
+        left + width,
+        top + height,
         status,
     )

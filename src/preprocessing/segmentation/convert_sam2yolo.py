@@ -1,7 +1,10 @@
 """Convierte máscaras SAM a polígonos YOLO de una clase."""
 
+import hashlib
+import json
 from logging import WARNING
 from pathlib import Path
+from shutil import copy2
 from tempfile import TemporaryDirectory
 
 from PIL import Image
@@ -12,12 +15,49 @@ from ultralytics.utils import LOGGER
 MASK_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
 
+def _curated_label(path: Path, manifests: dict) -> Path | None:
+    """Use reviewed vector labels only when both bundle hashes still match."""
+    if len(path.parents) < 3:
+        return None
+    bundle = path.parents[2]
+    if path.parent.parent.name != "masks":
+        return None
+    if bundle not in manifests:
+        manifest_path = bundle / "manifest.json"
+        manifest = (
+            json.loads(manifest_path.read_text(encoding="utf-8"))
+            if manifest_path.is_file()
+            else {}
+        )
+        manifests[bundle] = (
+            {row["mask"]: row for row in manifest["images"]}
+            if manifest.get("format") == "foreground_tower_outlines_v1"
+            else None
+        )
+    records = manifests[bundle]
+    if records is None:
+        return None
+    relative = path.relative_to(bundle / "masks")
+    record = records.get(relative.as_posix())
+    if record is None:
+        raise ValueError(f"Máscara sin registro de contorno revisado: {path}")
+    label = bundle / "labels" / relative.with_suffix(".txt")
+    for file, key in ((path, "mask_sha256"), (label, "label_sha256")):
+        if (
+            not file.is_file()
+            or hashlib.sha256(file.read_bytes()).hexdigest() != record[key]
+        ):
+            raise ValueError(f"Cambió un archivo del contorno revisado: {file}")
+    return label
+
+
 def convert_masks(mask_paths: list[Path], output_dir: Path) -> None:
     """
     Convierte máscaras binarias SAM a polígonos YOLO de una clase.
 
-    Los polígonos no conservan huecos interiores. Usa la clase 0 y restaura el nivel del
-    logger de Ultralytics al finalizar, incluso si falla la conversión.
+    Los polígonos no conservan huecos interiores. En un bundle de contornos revisados
+    conserva sus TXT, comprobando los hashes de máscara y etiqueta del manifiesto.
+    Usa la clase 0 y restaura el logger incluso si falla la conversión.
 
     Args:
         mask_paths (list[Path]): Máscaras a convertir; todo píxel mayor que cero es
@@ -29,8 +69,15 @@ def convert_masks(mask_paths: list[Path], output_dir: Path) -> None:
     """
     previous_level = LOGGER.level
     LOGGER.setLevel(WARNING)
+    manifests = {}
     try:
         for path in tqdm(mask_paths, desc="Convirtiendo máscaras", unit="imagen"):
+            path = Path(path)
+            curated = _curated_label(path, manifests)
+            if curated is not None:
+                output_dir.mkdir(parents=True, exist_ok=True)
+                copy2(curated, output_dir / f"{path.stem}.txt")
+                continue
             with TemporaryDirectory() as temp_dir:
                 with Image.open(path) as image:
                     mask = image.convert("L").point(lambda pixel: int(pixel > 0))

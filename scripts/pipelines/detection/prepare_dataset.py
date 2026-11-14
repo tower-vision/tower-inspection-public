@@ -1,4 +1,4 @@
-"""Genera recortes YOLO usando config/crops/config.yaml."""
+"""Genera recortes SAHI y etiquetas YOLO usando config/crops/config.yaml."""
 
 import argparse
 import sys
