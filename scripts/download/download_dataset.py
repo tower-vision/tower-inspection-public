@@ -8,7 +8,7 @@ Solo detection o torres específicas:
     .venv/bin/python scripts/download/download_dataset.py --include "*/detection/*"
     .venv/bin/python scripts/download/download_dataset.py --include "T01/*" "T02/*"
 
-Máscaras y sus fotos; prefiere detection sobre panoramic:
+Máscaras, etiquetas revisadas, manifiesto y fotos; prefiere detection:
     .venv/bin/python scripts/download/download_dataset.py --segmentation
 
 Otra versión y destino; --repo-id cambia el repositorio:
@@ -25,8 +25,9 @@ Dataset sintético (imágenes y anotaciones) en data/synthetic/:
 
 --include y --segmentation son excluyentes. Citar los patrones entre comillas.
 Conserva las rutas remotas: las máscaras quedan en
-data/raw/annotations/segmentation/masks/. Pasar esa ruta a preparación con --masks.
-Los filtros no borran descargas anteriores. --revision admite un hash de commit.
+data/raw/annotations/segmentation/masks/. Los experimentos detectan esa ruta.
+--segmentation aparta versiones antiguas tras validar los hashes del bundle.
+Los filtros --include conservan descargas anteriores. --revision admite un hash de commit.
 Consultar todas las opciones con --help.
 """
 

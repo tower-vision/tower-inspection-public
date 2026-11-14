@@ -1,12 +1,40 @@
+from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
+from shutil import move
 
 from huggingface_hub import HfApi, snapshot_download
+
+from .segmentation import validate_bundle
+
+
+def _sync_segmentation_bundle(output_dir: Path) -> None:
+    """Aparta versiones obsoletas solo después de verificar el bundle completo."""
+    bundle = output_dir / "annotations/segmentation"
+    expected = validate_bundle(bundle)
+    if expected is None:
+        return
+    stale = [
+        path
+        for directory in ("masks", "labels")
+        for path in (bundle / directory).glob("*/*")
+        if path.is_file() and path.relative_to(bundle) not in expected
+        and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".txt"}
+    ]
+    if not stale:
+        return
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup = output_dir / ".segmentation_backups" / timestamp
+    for path in stale:
+        destination = backup / path.relative_to(bundle)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        move(str(path), destination)
+    print(f"Apartados {len(stale)} archivos de versiones anteriores en {backup}")
 
 
 def _segmentation_files(files: list[str]) -> list[str]:
     """
-    Selecciona las máscaras de segmentación y una foto por máscara.
+    Selecciona máscaras, etiquetas, manifiesto y una foto por máscara.
 
     Busca máscaras en annotations/segmentation/masks/<torre>/ y fotos en
     <torre>/detection/ o <torre>/panoramic/. Prefiere detection cuando hay varias
@@ -16,7 +44,7 @@ def _segmentation_files(files: list[str]) -> list[str]:
         files (list[str]): Rutas POSIX de todos los archivos del repositorio remoto.
 
     Returns:
-        list[str]: Rutas ordenadas de las máscaras y sus fotos, sin duplicados.
+        list[str]: Rutas ordenadas del bundle y sus fotos, sin duplicados.
     """
     extensions = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
     masks = [
@@ -45,7 +73,13 @@ def _segmentation_files(files: list[str]) -> list[str]:
             candidates, key=lambda p: (p.parent.name != "detection", str(p))
         )
         selected.add(str(photo))
-    print(f"Descargando {len(masks)} máscaras y {len(selected) - len(masks)} fotos.")
+    photo_count = len(selected) - len(masks)
+    selected.update(
+        name for name in files
+        if name == "annotations/segmentation/manifest.json"
+        or name.startswith("annotations/segmentation/labels/")
+    )
+    print(f"Descargando {len(masks)} máscaras y {photo_count} fotos con sus etiquetas.")
     return sorted(selected)
 
 
@@ -60,8 +94,9 @@ def download_dataset(
     Descarga el dataset completo, archivos filtrados o máscaras con sus fotos.
 
     Usa HF_TOKEN o la sesión de hf auth login para acceder a repositorios privados. La
-    descarga conserva archivos locales ajenos al filtro. En modo segmentación, fija el
-    commit antes de listar y descargar los archivos.
+    descarga conserva archivos locales ajenos al filtro. Fija el commit antes de
+    descargar. En descargas completas o de segmentación valida el bundle y aparta
+    máscaras y etiquetas obsoletas en .segmentation_backups/.
 
     Args:
         repo_id (str): Identificador del repositorio de datasets en Hugging Face.
@@ -77,11 +112,11 @@ def download_dataset(
     Returns:
         Path: Carpeta local devuelta por snapshot_download.
     """
+    if segmentation_only and include is not None:
+        raise ValueError("No se puede combinar segmentation_only con include.")
+    api = HfApi()
+    revision = api.dataset_info(repo_id, revision=revision).sha
     if segmentation_only:
-        if include is not None:
-            raise ValueError("No se puede combinar segmentation_only con include.")
-        api = HfApi()
-        revision = api.dataset_info(repo_id, revision=revision).sha
         files = api.list_repo_files(repo_id, repo_type="dataset", revision=revision)
         include = _segmentation_files(files)
     local_dir = snapshot_download(
@@ -91,6 +126,8 @@ def download_dataset(
         revision=revision,
         allow_patterns=include,
     )
+    if segmentation_only or include is None:
+        _sync_segmentation_bundle(Path(local_dir))
     return Path(local_dir)
 
 

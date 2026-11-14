@@ -2,7 +2,7 @@
 metadata_path: data/annotations/detection/metadata.jsonl
 review_path: artifacts/boxes/metadata_review.json
 images_dir: data/raw
-masks_dir: data/annotations/segmentation/outline_v1/masks # Contorno de torre del frente; null = sin filtro.
+masks_dir: data/annotations/segmentation/masks # Torre del frente; null = sin filtro.
 output_dir: data/processed/crops_sahi
 
 # SAHI genera las ventanas sobre los píxeles originales. Sin máscara usa toda la grilla.

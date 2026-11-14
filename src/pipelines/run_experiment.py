@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from src.data.huggingface import download_dataset
+from src.data.segmentation import default_masks_dir
 
 from .prepare_crops import prepare_crops_from_config
 from .prepare_detection import prepare_detection
@@ -41,7 +42,7 @@ def run_experiment(
         device (str): Dispositivo de entrenamiento, por ejemplo, cpu, mps o 0.
         metadata_path (Path): Inventario JSONL usado cuando task es detection.
         masks_dir (Path | None): Reemplaza la raíz de máscaras del YAML de recortes;
-            en segmentación usa data/annotations/segmentation/outline_v1/masks si es None.
+            en segmentación busca el bundle descargado o data/annotations/segmentation/masks.
         download (bool): Si es True, descarga el dataset completo antes de prepararlo.
         repo_id (str): Repositorio de Hugging Face que se usa si download es True.
         revision (str | None): Rama, etiqueta o commit del dataset a descargar.
@@ -77,7 +78,7 @@ def run_experiment(
             data = prepare_detection(metadata_path, images_dir, output_dir)
     else:
         data = prepare_segmentation(
-            masks_dir or ROOT / "data/annotations/segmentation/outline_v1/masks",
+            masks_dir if masks_dir is not None else default_masks_dir(images_dir),
             images_dir,
             output_dir,
         )

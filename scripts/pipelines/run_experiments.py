@@ -5,7 +5,7 @@ Ejecutar desde la raíz; --config es obligatorio:
     .venv/bin/python scripts/pipelines/run_experiments.py \
       --config config/segmentation/experiments.yaml --device mps
 
-Usar máscaras descargadas y otra raíz de salida:
+Usar otra raíz de salida (las máscaras descargadas se detectan automáticamente):
     .venv/bin/python scripts/pipelines/run_experiments.py \
       --config config/segmentation/experiments.yaml --device 0 \
       --images data/raw --masks data/raw/annotations/segmentation/masks \

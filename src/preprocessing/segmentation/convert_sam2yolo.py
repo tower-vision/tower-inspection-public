@@ -12,6 +12,8 @@ from tqdm import tqdm
 from ultralytics.data.converter import convert_segment_masks_to_yolo_seg
 from ultralytics.utils import LOGGER
 
+from src.data.segmentation import REVIEWED_FORMATS
+
 MASK_EXTENSIONS = {".png", ".jpg", ".jpeg"}
 
 
@@ -31,7 +33,7 @@ def _curated_label(path: Path, manifests: dict) -> Path | None:
         )
         manifests[bundle] = (
             {row["mask"]: row for row in manifest["images"]}
-            if manifest.get("format") == "foreground_tower_outlines_v1"
+            if manifest.get("format") in REVIEWED_FORMATS
             else None
         )
     records = manifests[bundle]

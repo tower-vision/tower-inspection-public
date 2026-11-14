@@ -8,6 +8,7 @@ import yaml
 from tqdm import tqdm
 
 from config.dataset import SPLIT_TOWERS
+from src.data.segmentation import default_masks_dir
 from src.cropping import CropConfig, Cropper
 from src.cropping.cropper import DEFAULT_CONFIG
 from src.cropping.geometry import xywh_to_xyxy
@@ -189,4 +190,6 @@ def prepare_crops_from_config(config_path: Path = DEFAULT_CONFIG, **overrides) -
         if config.get(key) is not None:
             config[key] = ROOT / Path(config[key])
     config.update(overrides)
+    if config.get("masks_dir") == ROOT / "data/annotations/segmentation/masks":
+        config["masks_dir"] = default_masks_dir(config["images_dir"])
     return prepare_crops(**config, crop_config=crop, training_config=training)
