@@ -25,7 +25,8 @@ def export_yolo(
 
     Comprueba que cada foto y máscara tengan las mismas dimensiones y convierte las
     máscaras a polígonos sin huecos interiores. Los enlaces requieren mantener las fotos
-    originales en su ubicación.
+    originales en su ubicación. Cada partición es plana para que también la lea RF-DETR;
+    los nombres llevan el prefijo de la torre para evitar colisiones.
 
     Args:
         masks_dir (Path): Carpeta raíz de las máscaras SAM por torre.
@@ -64,21 +65,24 @@ def export_yolo(
                     continue
                 labels = Path(temp_dir) / tower
                 convert_masks([r["mask"] for r in group], labels)
-                photos_out = output_dir / "images" / split / tower
-                labels_out = output_dir / "labels" / split / tower
-                photos_out.mkdir(parents=True)
-                labels_out.mkdir(parents=True)
+                photos_out = output_dir / "images" / split
+                labels_out = output_dir / "labels" / split
+                photos_out.mkdir(parents=True, exist_ok=True)
+                labels_out.mkdir(parents=True, exist_ok=True)
 
                 for record in tqdm(
                     group, desc=f"Exportando {split}/{tower}", unit="imagen"
                 ):
                     photo, mask = record["image"], record["mask"]
-                    destination = photos_out / photo.name
+                    destination = photos_out / f"{tower}_{photo.name}"
                     if image_mode == "copy":
                         copy2(photo, destination)
                     else:
                         destination.symlink_to(relpath(photo.resolve(), photos_out))
-                    copy2(labels / f"{mask.stem}.txt", labels_out / f"{photo.stem}.txt")
+                    copy2(
+                        labels / f"{mask.stem}.txt",
+                        labels_out / f"{destination.stem}.txt",
+                    )
 
     config = {
         "path": str(output_dir),

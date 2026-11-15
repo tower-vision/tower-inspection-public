@@ -40,6 +40,11 @@ def main() -> None:
         help="Archivo experiments.yaml de detección o segmentación.",
     )
     parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
+    parser.add_argument(
+        "--model-name",
+        choices=("yolo-det", "yolo-seg", "rfdetr-det", "rfdetr-seg"),
+        help="Ejecuta solo esta familia de modelos del YAML.",
+    )
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     parser.add_argument(
         "--metadata",
@@ -58,7 +63,12 @@ def main() -> None:
     args = parser.parse_args()
 
     experiments = load_config(args.config)
-    for experiment in experiments["experiments"]:
+    selected = experiments["experiments"]
+    if args.model_name:
+        selected = [e for e in selected if e["model_name"] == args.model_name]
+        if not selected:
+            parser.error(f"No hay experimentos de {args.model_name} en {args.config}.")
+    for experiment in selected:
         experiment = experiment.copy()
         base_path = args.config.parent / experiment.pop("base", experiments["base"])
         base = load_config(base_path)
