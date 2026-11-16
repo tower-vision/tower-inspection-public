@@ -1,7 +1,7 @@
-r"""Descarga los .pt de tower-vision/tower-weights en weights/, con sus subcarpetas.
+r"""Descarga los .pt y .pth de tower-vision/tower-weights en weights/, con sus subcarpetas.
 Usa HF_TOKEN o hf auth login. Ejecutar desde la raíz del proyecto.
 
-Todos los pesos, incluidos best.pt y last.pt:
+Todos los pesos de YOLO y RF-DETR:
     .venv/bin/python scripts/download/download_weights.py
 
 Solo los mejores checkpoints o una familia de experimentos:
@@ -15,12 +15,15 @@ Elegir repositorio, revisión y destino:
       --output-dir weights/seleccion --include "*/best.pt" "*/last.pt"
 
 Los patrones se aplican a rutas remotas y deben ir entre comillas.
+Un patrón terminado en /best.pt también incluye checkpoint_best_total.pth de
+RF-DETR con el mismo prefijo. Los archivos conservan sus nombres originales.
+Solo descarga los faltantes o distintos; omite los locales con tamaño y hash correctos.
 Falla si no hay coincidencias; no borra pesos previos. Ver opciones con --help.
 """
 
 import argparse
-from pathlib import Path
 import sys
+from pathlib import Path
 
 from huggingface_hub.errors import HfHubHTTPError
 
@@ -42,19 +45,24 @@ def main() -> None:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument(
-        "--repo-id", default="tower-vision/tower-weights",
+        "--repo-id",
+        default="tower-vision/tower-weights",
         help="Repositorio de modelos (por defecto: tower-vision/tower-weights).",
     )
     parser.add_argument(
-        "--output-dir", type=Path, default=ROOT / "weights",
+        "--output-dir",
+        type=Path,
+        default=ROOT / "weights",
         help="Raíz local de los pesos (por defecto: weights dentro del proyecto).",
     )
     parser.add_argument(
         "--revision", help="Rama, etiqueta o commit; por defecto, la revisión del repo."
     )
     parser.add_argument(
-        "--include", nargs="+", metavar="PATRON",
-        help='Patrones de rutas remotas entre comillas; por defecto, todos los .pt.',
+        "--include",
+        nargs="+",
+        metavar="PATRON",
+        help="Patrones entre comillas; */best.pt incluye el mejor RF-DETR. Por defecto, todos los .pt y .pth.",
     )
     args = parser.parse_args()
 

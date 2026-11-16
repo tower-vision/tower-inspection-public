@@ -23,6 +23,10 @@ Dataset sintético (imágenes y anotaciones) en data/synthetic/:
     .venv/bin/python scripts/download/download_dataset.py \
       --include "synthetic/**" --output-dir data
 
+Reconstrucciones en data/raw/T02/reconstruction/ (conserva las rutas remotas):
+    .venv/bin/python scripts/download/download_dataset.py --include "*/reconstruction/*"
+    .venv/bin/python scripts/download/download_dataset.py --include "T02/reconstruction/*"
+
 --include y --segmentation son excluyentes. Citar los patrones entre comillas.
 Conserva las rutas remotas: las máscaras quedan en
 data/raw/annotations/segmentation/masks/. Los experimentos detectan esa ruta.

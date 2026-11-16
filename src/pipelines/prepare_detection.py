@@ -4,8 +4,6 @@ from config.dataset import SPLIT_TOWERS
 from src.data.huggingface import download_dataset
 from src.preprocessing.detection import export_yolo
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 def prepare_detection(
     metadata_path: Path,
@@ -14,7 +12,7 @@ def prepare_detection(
     download: bool = False,
     repo_id: str = "tower-vision/tower-data",
     revision: str | None = None,
-    review_path: Path | None = ROOT / "artifacts/boxes/metadata_review.json",
+    review_path: Path | None = None,
 ) -> Path:
     """
     Exporta las imágenes y sus anotaciones al formato YOLO.

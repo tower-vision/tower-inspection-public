@@ -1,6 +1,6 @@
 # Rutas relativas a la raíz del proyecto. Salida nueva o vacía.
 metadata_path: data/annotations/detection/metadata.jsonl
-review_path: artifacts/boxes/metadata_review.json
+review_path: null # El inventario publicado ya está revisado.
 images_dir: data/raw
 masks_dir: data/annotations/segmentation/masks # Torre del frente; null = sin filtro.
 output_dir: data/processed/crops_sahi

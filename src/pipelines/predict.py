@@ -3,6 +3,7 @@ from pathlib import Path
 
 import cv2
 import numpy as np
+from tqdm import tqdm
 
 from ..cropping import CropConfig, predict_sliced
 from ..cropping.cropper import DEFAULT_CONFIG
@@ -79,9 +80,11 @@ def predict_images(
     model = create_model(model_name, weights, device=device)
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    for image in images:
+    for image in tqdm(images, desc="Prediciendo", unit="foto"):
         pixels = read_image(image)
         options = {} if model_name.startswith("rfdetr-") else {"device": device}
+        if model_name in {"rfdetr-det", "rfdetr-detector"}:
+            options["antialias"] = True
         if sliced:
             mask = load_structure_mask(image, masks_dir)
             predictions = predict_sliced(

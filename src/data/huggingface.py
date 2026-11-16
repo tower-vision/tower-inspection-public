@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import hashlib
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from shutil import move
@@ -18,12 +19,13 @@ def _sync_segmentation_bundle(output_dir: Path) -> None:
         path
         for directory in ("masks", "labels")
         for path in (bundle / directory).glob("*/*")
-        if path.is_file() and path.relative_to(bundle) not in expected
+        if path.is_file()
+        and path.relative_to(bundle) not in expected
         and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".txt"}
     ]
     if not stale:
         return
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     backup = output_dir / ".segmentation_backups" / timestamp
     for path in stale:
         destination = backup / path.relative_to(bundle)
@@ -48,14 +50,16 @@ def _segmentation_files(files: list[str]) -> list[str]:
     """
     extensions = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
     masks = [
-        PurePosixPath(name) for name in files
+        PurePosixPath(name)
+        for name in files
         if name.startswith("annotations/segmentation/masks/")
         and PurePosixPath(name).suffix.lower() in {".png", ".jpg", ".jpeg"}
     ]
     if not masks:
         raise ValueError("No hay máscaras en annotations/segmentation/masks/.")
     photos = [
-        path for name in files
+        path
+        for name in files
         if len((path := PurePosixPath(name)).parts) == 3
         and path.parts[1] in {"detection", "panoramic"}
         and path.suffix.lower() in extensions
@@ -63,19 +67,19 @@ def _segmentation_files(files: list[str]) -> list[str]:
     selected = {str(mask) for mask in masks}
     for mask in masks:
         candidates = [
-            photo for photo in photos
+            photo
+            for photo in photos
             if photo.parts[0] == mask.parent.name
             and (photo.name == mask.stem or photo.stem == mask.stem)
         ]
         if not candidates:
             raise ValueError(f"No se encontró la foto de {mask}")
-        photo = min(
-            candidates, key=lambda p: (p.parent.name != "detection", str(p))
-        )
+        photo = min(candidates, key=lambda p: (p.parent.name != "detection", str(p)))
         selected.add(str(photo))
     photo_count = len(selected) - len(masks)
     selected.update(
-        name for name in files
+        name
+        for name in files
         if name == "annotations/segmentation/manifest.json"
         or name.startswith("annotations/segmentation/labels/")
     )
@@ -131,6 +135,23 @@ def download_dataset(
     return Path(local_dir)
 
 
+def _local_weight_matches(path: Path, remote) -> bool:
+    """Comprueba tamaño y hash contra los metadatos de la revisión remota."""
+    if not path.is_file() or path.stat().st_size != remote.size:
+        return False
+    if remote.lfs:
+        digest = hashlib.sha256()
+        expected = remote.lfs.sha256
+    else:
+        digest = hashlib.sha1()
+        digest.update(b"blob " + str(remote.size).encode() + b"\0")
+        expected = remote.blob_id
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest() == expected
+
+
 def download_weights(
     repo_id: str,
     output_dir: Path,
@@ -138,10 +159,13 @@ def download_weights(
     include: list[str] | None = None,
 ) -> Path:
     """
-    Descarga pesos .pt y conserva las subcarpetas del repositorio.
+    Descarga pesos .pt y .pth y conserva las subcarpetas del repositorio.
 
-    Usa HF_TOKEN o la sesión de hf auth login. Solo descarga archivos con extensión .pt
-    y lanza ValueError si ningún peso coincide con los filtros.
+    Usa HF_TOKEN o la sesión de hf auth login. Un patrón terminado en best.pt también
+    selecciona checkpoint_best_total.pth de RF-DETR con el mismo prefijo de ruta.
+    Conserva los nombres originales y lanza ValueError si ningún peso coincide.
+    Omite los archivos locales cuyo tamaño y hash coinciden con la revisión remota;
+    descarga solamente los faltantes, incompletos o distintos.
 
     Args:
         repo_id (str): Identificador del repositorio de modelos en Hugging Face.
@@ -149,7 +173,7 @@ def download_weights(
         revision (str | None): Rama, etiqueta o commit; None usa la revisión
             predeterminada.
         include (list[str] | None): Patrones de rutas remotas. Si no se indican,
-            selecciona todos los .pt, incluidos best.pt y last.pt.
+            selecciona todos los .pt y .pth.
 
     Returns:
         Path: Carpeta local que contiene los pesos descargados.
@@ -157,22 +181,49 @@ def download_weights(
     api = HfApi()
     revision = api.model_info(repo_id, revision=revision).sha
     files = api.list_repo_files(repo_id, repo_type="model", revision=revision)
-    patterns = include or ["*.pt"]
+    patterns = list(include) if include else ["*.pt", "*.pth"]
+    patterns += [
+        pattern.removesuffix("best.pt") + "checkpoint_best_total.pth"
+        for pattern in patterns
+        if pattern == "best.pt" or pattern.endswith("/best.pt")
+    ]
     selected = [
-        name for name in files
-        if name.endswith(".pt")
+        name
+        for name in files
+        if name.endswith((".pt", ".pth"))
         and any(fnmatchcase(name, pattern) for pattern in patterns)
     ]
     if not selected:
-        raise ValueError("No se encontraron pesos .pt con los filtros indicados.")
+        raise ValueError(
+            "No se encontraron pesos .pt o .pth con los filtros indicados."
+        )
 
-    print(f"Descargando {len(selected)} archivos de pesos.")
+    output_dir = Path(output_dir).expanduser()
+    existing = [name for name in selected if (output_dir / name).is_file()]
+    verified = set()
+    if existing:
+        for remote in api.get_paths_info(
+            repo_id, paths=existing, repo_type="model", revision=revision
+        ):
+            if _local_weight_matches(output_dir / remote.path, remote):
+                verified.add(remote.path)
+    pending = [name for name in selected if name not in verified]
+    if not pending:
+        print(
+            f"Pesos ya descargados y verificados: {len(selected)}. No hay descargas pendientes."
+        )
+        return output_dir
+
+    print(
+        f"Descargando {len(pending)} archivos de pesos; {len(verified)} ya verificados."
+    )
     local_dir = snapshot_download(
         repo_id=repo_id,
         repo_type="model",
-        local_dir=Path(output_dir).expanduser(),
+        local_dir=output_dir,
         revision=revision,
-        allow_patterns=selected,
+        allow_patterns=pending,
+        force_download=bool(set(existing) - verified),
     )
     return Path(local_dir)
 

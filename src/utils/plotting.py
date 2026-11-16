@@ -1,5 +1,6 @@
-"""Gráficos del EDA y de los experimentos de segmentación."""
+"""Gráficos del EDA y de los experimentos de segmentación y detección."""
 
+import json
 import random
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from src.cropping import CropConfig, Cropper
 from src.cropping.geometry import cut_window, grid_windows, transform_box, xywh_to_xyxy
 from src.cropping.labels import load_annotations, window_labels
 from src.cropping.structure import load_structure_mask, prepare_mask
+from src.utils.images import read_image
 
 
 def _load_example(example, images_dir, masks_dir):
@@ -354,6 +356,46 @@ def plot_model_inputs(example, images_dir, masks_dir, cfg, imgsz=1024):
 
 
 def load_segmentation_runs(weights_dir):
+    """Lee los checkpoints YOLO de segmentación."""
+    return _load_yolo_runs(weights_dir)
+
+
+def load_detection_runs(weights_dir):
+    """Lee YOLO y el mAP50–95 del checkpoint ganador de RF-DETR."""
+    import torch
+
+    runs = _load_yolo_runs(weights_dir)
+    for run in runs.values():
+        run["model_name"] = "yolo-det"
+    for weights in sorted(Path(weights_dir).rglob("checkpoint_best_total.pth")):
+        checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
+        state = next(
+            value for key, value in checkpoint["callbacks"].items()
+            if key.startswith("BestModelCallback")
+        )
+        if checkpoint["best_total_source"] == "ema":
+            score = state["_best_ema"]
+        elif checkpoint["args"].get("smooth_alpha", 0) > 0:
+            score = state["_best_raw_regular"]
+        else:
+            score = state["best_model_score"]
+        name = checkpoint["model_name"].replace("RFDETR", "RF-DETR ")
+        runs[name] = {
+            "weights": weights,
+            "model_name": "rfdetr-det",
+            "history": pd.DataFrame(),
+            "metrics": {
+                "metrics/precision(B)": np.nan,
+                "metrics/recall(B)": np.nan,
+                "metrics/mAP50(B)": np.nan,
+                "metrics/mAP50-95(B)": float(score),
+            },
+        }
+        del checkpoint
+    return runs
+
+
+def _load_yolo_runs(weights_dir):
     """Lee historiales completos y métricas de los checkpoints locales best.pt."""
     import torch
 
@@ -374,15 +416,20 @@ def load_segmentation_runs(weights_dir):
     return runs
 
 
-_SEGMENTATION_COLORS = {
+_YOLO_COLORS = {
+    "YOLO11M": "#9333ea",
     "YOLO11L": "#0f766e",
     "YOLO11X": "#4f6edb",
+    "YOLO26M": "#c2410c",
     "YOLO26L": "#d59824",
     "YOLO26X": "#d76683",
+    "RF-DETR Small": "#0284c7",
+    "RF-DETR Medium": "#475569",
+    "RF-DETR Large": "#65a30d",
 }
 
 
-def _style_segmentation_axis(ax, grid_axis="y"):
+def _style_yolo_axis(ax, grid_axis="y"):
     """Estilo común de las comparaciones, sin cambiar los gráficos del EDA."""
     ax.set_facecolor("#f7f9fc")
     ax.set_axisbelow(True)
@@ -395,7 +442,22 @@ def _style_segmentation_axis(ax, grid_axis="y"):
 
 def plot_segmentation_losses(runs, smooth=5):
     """Compara losses originales y medias móviles en train y validación."""
-    fig, axes = plt.subplots(2, 3, figsize=(13, 7), sharex=True)
+    _plot_yolo_losses(
+        runs, [("seg", "Segmentación"), ("box", "Cajas"), ("cls", "Clasificación")],
+        smooth,
+    )
+
+
+def plot_detection_losses(runs, smooth=5):
+    """Compara las losses comunes de YOLO11 y YOLO26: cajas y clasificación."""
+    yolo = {name: run for name, run in runs.items() if not run["history"].empty}
+    _plot_yolo_losses(yolo, [("box", "Cajas"), ("cls", "Clasificación")], smooth)
+
+
+def _plot_yolo_losses(runs, losses, smooth):
+    fig, axes = plt.subplots(
+        2, len(losses), figsize=(4.4 * len(losses), 7), sharex=True, squeeze=False
+    )
     fig.subplots_adjust(
         left=0.06, right=0.98, top=0.81, bottom=0.09, hspace=0.42, wspace=0.25
     )
@@ -418,15 +480,13 @@ def plot_segmentation_losses(runs, smooth=5):
     for row, (split, split_title) in enumerate(
         [("train", "Entrenamiento"), ("val", "Validación")]
     ):
-        for col, (loss, title) in enumerate(
-            [("seg", "Segmentación"), ("box", "Cajas"), ("cls", "Clasificación")]
-        ):
+        for col, (loss, title) in enumerate(losses):
             ax = axes[row, col]
-            _style_segmentation_axis(ax)
+            _style_yolo_axis(ax)
             for name, run in runs.items():
                 history = run["history"]
                 values = history[f"{split}/{loss}_loss"]
-                color = _SEGMENTATION_COLORS[name]
+                color = _YOLO_COLORS[name]
                 average = values.rolling(smooth, min_periods=1).mean()
                 ax.plot(
                     history["epoch"], values, color=color, alpha=0.18, linewidth=0.8
@@ -458,7 +518,7 @@ def plot_segmentation_losses(runs, smooth=5):
         labels,
         loc="upper right",
         bbox_to_anchor=(0.98, 0.99),
-        ncol=4,
+        ncol=min(4, len(losses) + 1),
         frameon=False,
         fontsize=9,
         handlelength=2,
@@ -468,11 +528,22 @@ def plot_segmentation_losses(runs, smooth=5):
 
 def plot_segmentation_metrics(runs):
     """Compara y ordena las métricas de máscaras guardadas en cada best.pt."""
+    return _plot_yolo_metrics(runs, "M", "Máscaras")
+
+
+def plot_detection_metrics(runs, split="val"):
+    """Compara cajas; los datos que RF-DETR no guarda se muestran como guiones."""
+    return _plot_yolo_metrics(
+        runs, "B", "Cajas", checkpoint_label="checkpoint", split=split,
+    )
+
+
+def _plot_yolo_metrics(runs, target, title, checkpoint_label="best.pt", split="val"):
     columns = {
-        "Precisión": "metrics/precision(M)",
-        "Recall": "metrics/recall(M)",
-        "mAP50": "metrics/mAP50(M)",
-        "mAP50-95": "metrics/mAP50-95(M)",
+        "Precisión": f"metrics/precision({target})",
+        "Recall": f"metrics/recall({target})",
+        "mAP50": f"metrics/mAP50({target})",
+        "mAP50-95": f"metrics/mAP50-95({target})",
     }
     metrics = pd.DataFrame.from_dict(
         {
@@ -483,7 +554,7 @@ def plot_segmentation_metrics(runs):
     ).sort_values("mAP50-95", ascending=False)
     metrics.index.name = "Modelo"
     best_name = metrics["mAP50-95"].idxmax()
-    fig, axes = plt.subplots(2, 2, figsize=(12, 6.6))
+    fig, axes = plt.subplots(2, 2, figsize=(12, max(6.6, 0.6 * len(metrics) + 2)))
     fig.subplots_adjust(
         left=0.11, right=0.97, top=0.8, bottom=0.08, hspace=0.55, wspace=0.35
     )
@@ -499,7 +570,8 @@ def plot_segmentation_metrics(runs):
     fig.text(
         0.04,
         0.91,
-        "Máscaras · validación de best.pt · orden por mAP50–95",
+        f"{title} · {'train real' if split == 'train' else 'validación'} "
+        f"del {checkpoint_label} · orden por mAP50–95",
         fontsize=10,
         color="#64748b",
     )
@@ -512,14 +584,14 @@ def plot_segmentation_metrics(runs):
         fontweight="bold",
         color="#0f766e",
     )
-    colors = [_SEGMENTATION_COLORS[name] for name in metrics.index]
+    colors = [_YOLO_COLORS[name] for name in metrics.index]
     for ax, metric in zip(axes.flat, columns):
-        _style_segmentation_axis(ax, grid_axis="x")
+        _style_yolo_axis(ax, grid_axis="x")
         values = metrics[metric]
         bars = ax.barh(metrics.index, values, height=0.5, color=colors)
         ax.bar_label(
             bars,
-            labels=[f"{v:.3%}" for v in values],
+            labels=[f"{v:.3%}" if pd.notna(v) else "—" for v in values],
             padding=7,
             fontsize=10,
             color="#334155",
@@ -527,8 +599,13 @@ def plot_segmentation_metrics(runs):
         ax.invert_yaxis()
         ax.set_xlim(0, values.max() * 1.3)
         ax.xaxis.set_major_locator(MaxNLocator(4))
-        ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
-        title = "mAP50–95 · selección" if metric == "mAP50-95" else metric
+        ax.xaxis.set_major_formatter(
+            PercentFormatter(1, decimals=2 if target == "B" else 0)
+        )
+        title = (
+            "mAP50–95 · selección" if metric == "mAP50-95" and split == "val"
+            else metric
+        )
         ax.set_title(
             title, loc="left", pad=14, fontsize=12, fontweight="bold", color="#334155"
         )
@@ -540,7 +617,7 @@ def plot_segmentation_metrics(runs):
                 label.set_color("#0f766e")
     plt.show()
     display(
-        metrics.style.format("{:.5f}").apply(
+        metrics.style.format("{:.5f}", na_rep="—").apply(
             lambda row: (
                 [
                     "background-color: #edf7f3; font-weight: 600"
@@ -555,12 +632,163 @@ def plot_segmentation_metrics(runs):
     return metrics
 
 
+def plot_detection_comparison(groups, split="val"):
+    """Compara mAP50–95 con datos reales y con 100 o 300 sintéticas agregadas."""
+    comparison = pd.DataFrame({
+        label: {
+            name: run["metrics"]["metrics/mAP50-95(B)"]
+            for name, run in runs.items()
+        }
+        for label, runs in groups.items()
+    })
+    comparison = comparison.loc[
+        comparison.max(axis=1).sort_values(ascending=False).index
+    ]
+    comparison.index.name = "Modelo"
+    fig, ax = plt.subplots(figsize=(11, 7.5), layout="constrained")
+    _style_yolo_axis(ax, grid_axis="x")
+    positions = np.arange(len(comparison))
+    colors = ["#475569", "#0f766e", "#d59824"]
+    height = 0.22
+    for index, (label, color) in enumerate(zip(comparison.columns, colors)):
+        bars = ax.barh(
+            positions + (index - 1) * height, comparison[label], height=height,
+            label=label, color=color,
+        )
+        ax.bar_label(bars, fmt="{:.3%}", padding=4, fontsize=8)
+    ax.set_yticks(positions, comparison.index)
+    ax.invert_yaxis()
+    ax.set_xlim(0, comparison.max().max() * 1.35)
+    ax.xaxis.set_major_formatter(PercentFormatter(1))
+    label = "train real" if split == "train" else "validación"
+    ax.set_xlabel(f"mAP50–95 · {label} por recorte")
+    ax.set_title("Datos reales y sintéticos", loc="left", fontsize=18, pad=16)
+    ax.legend(loc="lower right", frameon=False)
+    plt.show()
+
+    table = comparison.copy()
+    formats = {label: "{:.3%}" for label in comparison.columns}
+    for label in comparison.columns[1:]:
+        column = f"Δ {label} (pp)"
+        table[column] = 100 * (comparison[label] - comparison.iloc[:, 0])
+        formats[column] = "{:+.3f}"
+    display(table.style.format(formats, na_rep="—"))
+    return comparison
+
+
+def plot_detection_test_comparison(
+    records, images_dir, output_dir, cfg, masks_dir, n=3, seed=42, confidence=0.10,
+):
+    """Compara anotación y cajas globales predichas en el mismo recorte de test."""
+    positives = sorted((r for r in records if r["objects"]["bbox"]), key=lambda r: r["file_name"])
+    sample = random.Random(seed).sample(positives, min(n, len(positives)))
+    if not sample:
+        raise ValueError("No hay imágenes con cajas anotadas para comparar.")
+    cropper = Cropper(CropConfig(**cfg["crop"]))
+    fig, axes = plt.subplots(len(sample), 2, figsize=(11, 5.2 * len(sample)),
+                             layout="constrained", squeeze=False)
+    fig.suptitle("Test · etiqueta real y predicción", fontsize=17)
+    for pair, record in zip(axes, sample):
+        image, mask, boxes = _load_example(record, images_dir, masks_dir)
+        windows = cropper.plan(image.shape[:2], mask).windows
+        # Las anotaciones eligen solo la ampliación; la inferencia ya fue guardada.
+        window = max(windows, key=lambda w: sum(transform_box(b, w) is not None for b in boxes))
+        crop = cropper.extract(image, window)
+        path = Path(output_dir) / Path(record["file_name"]).name
+        predictions = json.loads(path.with_suffix(path.suffix + ".json").read_text())
+        actual = [b[:4] for box in boxes if (b := transform_box(box, window)) is not None]
+        predicted = [(b[:4], p["confidence"]) for p in predictions
+                     if (b := transform_box(p["bbox"], window)) is not None]
+        for ax in pair:
+            ax.imshow(crop)
+            ax.set_xlim(-0.5, crop.shape[1] - 0.5)
+            ax.set_ylim(crop.shape[0] - 0.5, -0.5)
+            ax.axis("off")
+        _boxes(pair[0], actual, color="#16a34a")
+        _boxes(pair[1], [box for box, score in predicted], color="#ea580c")
+        for box, score in predicted:
+            pair[1].text(box[0], box[1], f"{score:.0%}", va="bottom", fontsize=8,
+                         color="white", clip_on=True,
+                         bbox={"facecolor": "#ea580c", "edgecolor": "none"})
+        pair[0].set_title(
+            f"{Path(record['file_name']).stem[:32]} · x={window.x0}, y={window.y0}\n"
+            f"Etiqueta real · {len(actual)} cajas", color="#15803d", fontsize=10,
+        )
+        pair[1].set_title(
+            f"Predicción · confianza ≥ {confidence:.0%} · {len(predicted)} cajas",
+            color="#c2410c", fontsize=10,
+        )
+    plt.show()
+    return fig
+
+
+def plot_detection_predictions(
+    model,
+    records,
+    images_dir,
+    masks_dir,
+    cfg,
+    imgsz=1024,
+    confidence=0.1,
+    seed=42,
+    device="cpu",
+):
+    """Muestra un recorte SAHI al azar por foto, sin usar las cajas anotadas."""
+    from src.models.detection.rfdetr import RFDETRDetector
+
+    if not records:
+        raise ValueError("Se necesita al menos una imagen.")
+    cropper = Cropper(CropConfig(**cfg["crop"]))
+    options = (
+        {"antialias": True}
+        if isinstance(model, RFDETRDetector)
+        else {"device": device, "save": False, "verbose": False}
+    )
+    rng = random.Random(seed)
+    columns = min(len(records), 3)
+    rows = (len(records) + columns - 1) // columns
+    fig, axes = plt.subplots(
+        rows, columns, figsize=(4.4 * columns, 4.5 * rows),
+        layout="constrained", squeeze=False,
+    )
+    fig.suptitle("Predicciones de detección · coating_loss", fontsize=16)
+    for ax in axes.flat:
+        ax.axis("off")
+    for ax, record in zip(axes.flat, records):
+        relative = Path(record["file_name"])
+        image = read_image(Path(images_dir) / relative)
+        mask = load_structure_mask(relative, masks_dir, record["tower_id"])
+        window = rng.choice(cropper.plan(image.shape[:2], mask).windows)
+        crop = cropper.extract(image, window)
+        predictions = model.predict(
+            image=crop, confidence=confidence, imgsz=imgsz,
+            **options,
+        )
+        ax.imshow(cv2.cvtColor(crop, cv2.COLOR_BGR2RGB))
+        _boxes(ax, [p.bbox for p in predictions], color="#0f766e")
+        for prediction in predictions:
+            x, y = prediction.bbox[:2]
+            ax.text(
+                x, y, f"{prediction.confidence:.0%}", va="bottom", fontsize=8,
+                color="white", clip_on=True,
+                bbox={"facecolor": "#0f766e", "edgecolor": "none", "alpha": 0.85},
+            )
+        ax.set_xlim(-0.5, crop.shape[1] - 0.5)
+        ax.set_ylim(crop.shape[0] - 0.5, -0.5)
+        ax.set_title(
+            f"{record['tower_id']} · x={window.x0}, y={window.y0}\n"
+            f"{len(predictions)} detecciones · confianza ≥ {confidence:.0%}",
+            fontsize=10,
+        )
+    plt.show()
+
+
 def plot_segmentation_predictions(
     model,
     images_dir,
     n=6,
     imgsz=1024,
-    confidence=0.55,
+    confidence=0.25,
     seed=42,
     device="cpu",
 ):

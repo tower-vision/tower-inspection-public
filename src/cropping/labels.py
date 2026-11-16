@@ -91,7 +91,7 @@ def _apply_review(records, path):
 
 
 def load_annotations(path: Path, review_path: Path | None = None) -> dict[str, dict]:
-    """Carga el JSONL; una revisión externa reemplaza el estado del inventario."""
+    """Carga el inventario ya revisado; permite aplicar una revisión externa explícita."""
     records = {}
     with Path(path).open(encoding="utf-8") as stream:
         for line in stream:
@@ -102,7 +102,9 @@ def load_annotations(path: Path, review_path: Path | None = None) -> dict[str, d
             if review_path is not None:
                 for field in REVIEW_FIELDS:
                     record.pop(field, None)
-            record.setdefault("status", "pending")
+            record.setdefault(
+                "status", "pending" if review_path is not None else "reviewed"
+            )
             records[name] = record
     if review_path is not None:
         _apply_review(records, review_path)
