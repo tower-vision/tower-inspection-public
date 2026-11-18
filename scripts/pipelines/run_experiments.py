@@ -37,19 +37,19 @@ def main() -> None:
         "--config",
         type=Path,
         required=True,
-        help="Archivo experiments.yaml de detección o segmentación.",
+        help="Archivo experiments.yaml de detección de cajas, centros o segmentación.",
     )
     parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
     parser.add_argument(
         "--model-name",
-        choices=("yolo-det", "yolo-seg", "rfdetr-det", "rfdetr-seg"),
+        choices=("yolo-det", "yolo-seg", "rfdetr-det", "rfdetr-seg", "center-voting"),
         help="Ejecuta solo esta familia de modelos del YAML.",
     )
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     parser.add_argument(
         "--metadata",
         type=Path,
-        default=ROOT / "data/annotations/detection/metadata.jsonl",
+        help="Reemplaza el inventario JSONL de cajas o centros.",
     )
     parser.add_argument(
         "--masks", type=Path, help="Reemplaza la raíz de máscaras configurada."

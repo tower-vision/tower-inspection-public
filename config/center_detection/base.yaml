@@ -1,0 +1,30 @@
+task: center_detection
+data: data/annotations/center_detection/metadata_center.jsonl
+cropping: config/crops/config.yaml
+synthetic_data: null # Para sumar sintéticas a train, indicar su manifiesto JSONL.
+project: artifacts/center_detection
+name: resnet18_layer4_1024
+backbone_mode: layer4
+
+imgsz: 1024
+epochs: 100
+patience: 24
+batch: 2
+accumulate: 4
+workers: 0
+lr0: 0.0003
+backbone_lr: 0.00003
+weight_decay: 0.0005
+warmup_epochs: 5
+min_lr_ratio: 0.05
+grad_clip: 5.0
+focal_gamma: 2.0
+offset_weight: 1.5
+fliplr: 0.5
+color_jitter: 0.15 # Intensidad de las variaciones de brillo y contraste en train.
+seed: 42
+
+# Selección del checkpoint en los recortes de val. Radios en píxeles a escala original.
+val_confidence: 0.35
+val_match_radius: 20.0
+val_merge_radius: 12.0

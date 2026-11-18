@@ -1,0 +1,79 @@
+"""Lectura de los manifiestos de detección de centros."""
+
+import json
+from pathlib import Path
+
+import numpy as np
+
+
+def load_center_split(
+    data: Path | str,
+    split: str,
+    *,
+    images_dir: Path | None = None,
+    required: bool = True,
+) -> list[tuple[Path, np.ndarray]]:
+    """Carga rutas de imágenes y centros XY para una partición del JSONL."""
+    splits = {"train", "val", "test"}
+    if split not in splits:
+        raise ValueError("split debe ser train, val o test")
+
+    manifest = Path(data)
+    samples = {}
+    with manifest.open(encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, start=1):
+            if not line.strip():
+                continue
+            location = f"{manifest}:{line_number}"
+            try:
+                row = json.loads(line)
+                if row["split"] not in splits:
+                    raise ValueError("split debe ser train, val o test")
+                if row["split"] != split:
+                    continue
+
+                root = Path(row["image_root"])
+                file_name = Path(row["file_name"])
+                if (
+                    root.is_absolute()
+                    or file_name.is_absolute()
+                    or (not file_name.parts or ".." in file_name.parts)
+                ):
+                    raise ValueError("image_root y file_name deben ser rutas relativas")
+                image_root = (
+                    manifest.parent / root if images_dir is None else Path(images_dir)
+                )
+                image = (image_root / file_name).resolve()
+                if image in samples:
+                    raise ValueError(f"imagen duplicada: {image}")
+
+                width, height = row["width"], row["height"]
+                if any(type(size) is not int or size <= 0 for size in (width, height)):
+                    raise ValueError("width y height deben ser enteros positivos")
+                centers = row["objects"]["center"]
+                if not isinstance(centers, list) or any(
+                    not isinstance(point, list)
+                    or len(point) != 2
+                    or any(type(coord) not in (int, float) for coord in point)
+                    for point in centers
+                ):
+                    raise ValueError(
+                        "objects.center debe ser una lista de puntos [x, y]"
+                    )
+                points = np.asarray(centers, dtype=float).reshape(-1, 2)
+                if not ((points >= 0) & (points < (width, height))).all():
+                    raise ValueError(
+                        "objects.center contiene puntos fuera de la imagen"
+                    )
+            except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                raise ValueError(f"Registro inválido en {location}: {exc}") from exc
+
+            if not image.is_file():
+                raise FileNotFoundError(
+                    f"No se encontró la imagen de {location}: {image}"
+                )
+            samples[image] = points
+
+    if required and not samples:
+        raise ValueError(f"{manifest} no contiene imágenes para el split {split!r}")
+    return list(samples.items())

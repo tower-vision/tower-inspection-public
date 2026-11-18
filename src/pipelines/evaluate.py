@@ -19,12 +19,14 @@ def evaluate_model(
     Args:
         model_name (str): Nombre del modelo de detección o segmentación.
         weights (Path | str): Ruta o nombre de los pesos del modelo.
-        data (Path): Ruta al archivo de configuración del dataset YOLO.
+        data (Path): Ruta al archivo de configuración del dataset YOLO o al
+            manifiesto JSONL para center-voting.
         split (str): Partición que se evaluará, por ejemplo, "val" o "test".
         imgsz (int): Tamaño de entrada de las imágenes en píxeles.
 
     Returns:
-        dict[str, float]: Métricas de precisión, recall, mAP50 y mAP50-95.
+        dict[str, float]: Métricas del modelo. center-voting evalúa por distancia
+            entre puntos y los detectores de cajas y segmentadores por IoU.
     """
     model = create_model(model_name, weights, device=device)
     return model.evaluate(data=data, split=split, imgsz=imgsz, device=device)

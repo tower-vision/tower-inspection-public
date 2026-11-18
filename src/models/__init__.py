@@ -12,27 +12,27 @@ from .detection.base import BaseDetector, Detection
 from .segmentation.base import BaseSegmenter, StructureMask
 
 if TYPE_CHECKING:
+    from .center_detection import CenterVotingDetector
     from .detection.rfdetr import RFDETRDetector
     from .detection.yolo import YOLODetector
     from .segmentation.rfdetr import RFDETRSegmenter
     from .segmentation.yolo import YOLOSegmenter
 
 __all__ = [
-    # Interfaz común.
-    "BaseModel",
-    # Detección.
     "BaseDetector",
+    "BaseModel",
+    "BaseSegmenter",
+    "CenterVotingDetector",
     "Detection",
     "RFDETRDetector",
-    "YOLODetector",
-    # Segmentación.
-    "BaseSegmenter",
-    "StructureMask",
     "RFDETRSegmenter",
+    "StructureMask",
+    "YOLODetector",
     "YOLOSegmenter",
 ]
 
 _ADAPTER_MODULES = {
+    "CenterVotingDetector": ".center_detection",
     "RFDETRDetector": ".detection.rfdetr",
     "YOLODetector": ".detection.yolo",
     "RFDETRSegmenter": ".segmentation.rfdetr",

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import torch
+
 from ..models.factory import create_model
 
 
@@ -21,8 +23,12 @@ def train(
     Returns:
         Path: Ruta al mejor checkpoint del entrenamiento.
     """
-    model = create_model(model_name, weights, device=device)
     config = config.copy()
     config.pop("task", None)
     config.pop("cropping", None)
+    options = {}
+    if "backbone_mode" in config:
+        torch.manual_seed(config.get("seed", 42))
+        options["backbone_mode"] = config.pop("backbone_mode")
+    model = create_model(model_name, weights, device=device, **options)
     return model.train(config, device)

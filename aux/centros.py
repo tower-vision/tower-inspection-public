@@ -13,7 +13,8 @@ import numpy as np
 import pandas as pd
 from matplotlib.patches import Circle, FancyArrowPatch, FancyBboxPatch, Rectangle
 from PIL import Image
-from scipy.optimize import linear_sum_assignment
+
+from src.utils.points import match_points
 
 COLORS = {"blue": "#2563eb", "orange": "#ea580c", "green": "#059669", "ink": "#172b4d"}
 
@@ -298,38 +299,6 @@ def heatmap_figure(context):
     for ax in axes[:2]:
         ax.axis("off")
     return fig
-
-
-def match_points(predictions, truth, radius):
-    """Máxima cardinalidad dentro del radio y luego mínima distancia total.
-
-    Los dummies permiten no emparejar. La penalización domina la suma de todas
-    las distancias admisibles: evita asignar lejos y filtrar después.
-    """
-    if not np.isfinite(radius) or radius <= 0:
-        raise ValueError("Radio positivo y finito")
-    p = np.asarray(predictions, dtype=float).reshape(-1, 2)
-    g = np.asarray(truth, dtype=float).reshape(-1, 2)
-    if not np.isfinite(p).all() or not np.isfinite(g).all():
-        raise ValueError("Los puntos deben ser finitos")
-    pairs = []
-    if len(p) and len(g):
-        distance = np.linalg.norm(p[:, None] - g[None], axis=2)
-        penalty = (min(len(p), len(g)) + 1) * (radius + 1)
-        cost = np.full((len(p), len(g) + len(p)), penalty)
-        cost[:, : len(g)] = np.where(distance <= radius, distance, 2 * penalty)
-        rows, cols = linear_sum_assignment(cost)
-        pairs = [
-            (int(i), int(j), float(distance[i, j]))
-            for i, j in zip(rows, cols)
-            if j < len(g) and distance[i, j] <= radius
-        ]
-    return {
-        "pairs": pairs,
-        "tp": len(pairs),
-        "fp": len(p) - len(pairs),
-        "fn": len(g) - len(pairs),
-    }
 
 
 def matching_figure(context):

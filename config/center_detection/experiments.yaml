@@ -1,0 +1,5 @@
+base: base.yaml
+experiments:
+  - name: resnet18_layer4_1024
+    model_name: center-voting
+    model: imagenet
