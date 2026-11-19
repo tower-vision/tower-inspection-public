@@ -1,6 +1,7 @@
 """Lectura de los manifiestos de detección de centros."""
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,21 @@ def load_center_split(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray]]:
+    return [
+        (path, points)
+        for path, points, _ in load_center_samples(
+            data, split, images_dir=images_dir, required=required
+        )
+    ]
+
+
+def load_center_samples(
+    data: Path | str,
+    split: str,
+    *,
+    images_dir: Path | None = None,
+    required: bool = True,
+) -> list[tuple[Path, np.ndarray, str | None]]:
     """Carga rutas de imágenes y centros XY para una partición del JSONL."""
     splits = {"train", "val", "test"}
     if split not in splits:
@@ -72,8 +88,19 @@ def load_center_split(
                 raise FileNotFoundError(
                     f"No se encontró la imagen de {location}: {image}"
                 )
-            samples[image] = points
+            tower_id = row.get("tower_id")
+            if not tower_id:
+                # Los manifiestos de recortes anteriores conservan la ruta original.
+                source = Path(row.get("parent_image") or file_name)
+                tower_id = next(
+                    (
+                        part for part in reversed(source.parent.parts)
+                        if re.fullmatch(r"T\d+", part)
+                    ),
+                    None,
+                )
+            samples[image] = (image, points, tower_id)
 
     if required and not samples:
         raise ValueError(f"{manifest} no contiene imágenes para el split {split!r}")
-    return list(samples.items())
+    return list(samples.values())

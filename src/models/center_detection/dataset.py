@@ -1,5 +1,6 @@
 """Dataset y dataloaders para el entrenamiento por votos de centro."""
 
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
@@ -7,11 +8,11 @@ import torch
 from PIL import Image
 from torch import Tensor
 from torch.nn import functional as F
-from torch.utils.data import DataLoader, Dataset
+from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision.transforms import ColorJitter
 
 from .center_voting_detector import _image_tensor
-from .metadata import load_center_split
+from .metadata import load_center_samples, load_center_split
 
 
 class CenterDataset(Dataset):
@@ -99,13 +100,26 @@ class CenterDataModule:
         color_jitter: float = 0,
         synthetic_data: Path | str | None = None,
     ) -> None:
-        train_samples = load_center_split(data, "train")
+        train_samples = load_center_samples(data, "train")
         val_samples = load_center_split(data, "val")
         if synthetic_data:
-            train_samples.extend(load_center_split(synthetic_data, "train"))
+            train_samples.extend(load_center_samples(synthetic_data, "train"))
 
+        towers = [tower_id for _, _, tower_id in train_samples]
+        counts = Counter(towers)
+        self.train_sampler = None
+        if len(counts) > 1 and None not in counts:
+            self.train_sampler = WeightedRandomSampler(
+                [1 / counts[tower_id] for tower_id in towers],
+                num_samples=len(train_samples),
+                replacement=True,
+            )
         self.train_dataset = CenterDataset(
-            train_samples, imgsz, stride, fliplr, color_jitter
+            [(path, points) for path, points, _ in train_samples],
+            imgsz,
+            stride,
+            fliplr,
+            color_jitter,
         )
         self.val_dataset = CenterDataset(val_samples, imgsz, stride)
         self.batch_size = batch_size
@@ -115,7 +129,8 @@ class CenterDataModule:
         return DataLoader(
             self.train_dataset,
             batch_size=self.batch_size,
-            shuffle=True,
+            shuffle=self.train_sampler is None,
+            sampler=self.train_sampler,
             num_workers=self.workers,
         )
 

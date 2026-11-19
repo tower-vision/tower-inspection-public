@@ -16,7 +16,7 @@ from src.cropping.cropper import DEFAULT_CONFIG
 from src.cropping.labels import TrainingCropConfig
 from src.cropping.structure import load_structure_mask
 from src.data.segmentation import default_masks_dir
-from src.models.center_detection.metadata import load_center_split
+from src.models.center_detection.metadata import load_center_samples
 from src.utils.config import load_config
 from src.utils.images import read_image, write_image
 
@@ -83,8 +83,8 @@ def prepare_data(
 
     splits = {
         split: [
-            (path, points, "real")
-            for path, points in load_center_split(
+            (path, points, tower_id, "real")
+            for path, points, tower_id in load_center_samples(
                 metadata_path, split, images_dir=images_dir, required=split != "test"
             )
         ]
@@ -92,10 +92,10 @@ def prepare_data(
     }
     if synthetic_data is not None:
         splits["train"].extend(
-            (path, points, "synthetic")
-            for path, points in load_center_split(synthetic_data, "train")
+            (path, points, tower_id, "synthetic")
+            for path, points, tower_id in load_center_samples(synthetic_data, "train")
         )
-    paths = [path for samples in splits.values() for path, _, _ in samples]
+    paths = [path for samples in splits.values() for path, _, _, _ in samples]
     if len(set(paths)) != len(paths):
         raise ValueError("El dataset contiene imágenes fuente repetidas")
 
@@ -108,7 +108,7 @@ def prepare_data(
             for split, samples in splits.items():
                 (staging / "images" / split).mkdir(parents=True)
                 count = 0
-                for path, points, source in tqdm(
+                for path, points, tower_id, source in tqdm(
                     samples, desc=f"Recortes {split}", unit="foto"
                 ):
                     image = read_image(path)
@@ -156,6 +156,7 @@ def prepare_data(
                             "image_root": ".",
                             "split": split,
                             "source": source,
+                            "tower_id": tower_id,
                             "width": window.output_width,
                             "height": window.output_height,
                             "parent_image": parent_image,

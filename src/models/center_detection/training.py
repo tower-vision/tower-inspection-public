@@ -20,7 +20,7 @@ __all__ = ["CenterDataset", "CenterTrainer", "fit"]
 
 
 class CenterTrainer:
-    """Ejecuta los bucles de PyTorch y guarda el mejor checkpoint."""
+    """Ejecuta los bucles de PyTorch y guarda los pesos más recientes y los mejores."""
 
     def __init__(
         self,
@@ -96,6 +96,8 @@ class CenterTrainer:
     ) -> Path:
         """Entrena hasta agotar las épocas o la paciencia."""
         output.mkdir(parents=True, exist_ok=False)
+        last_checkpoint = output / "last.pt"
+        pending_checkpoint = output / "last.pt.tmp"
         best_score, best_epoch = (float("-inf"), float("-inf")), 0
 
         for epoch in range(1, epochs + 1):
@@ -114,6 +116,13 @@ class CenterTrainer:
                 metrics = validation_metrics()
                 f1 = metrics["f1"]
                 status += f"  f1={f1:.4f}  fp/image={metrics['fp_per_image']:.2f}"
+
+            # Una interrupción durante el guardado conserva el checkpoint anterior.
+            try:
+                self.model.save_weights(output, pending_checkpoint.name)
+                pending_checkpoint.replace(last_checkpoint)
+            finally:
+                pending_checkpoint.unlink(missing_ok=True)
             print(status, flush=True)
 
             score = (f1, -val_loss)

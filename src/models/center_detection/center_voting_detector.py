@@ -1,3 +1,8 @@
+"""
+- Usar RegNet en vez de ResNet, 
+- Fijar como se pondera las losses para ver la importancia.
+"""
+
 from pathlib import Path
 from typing import Any, Literal, Self
 
