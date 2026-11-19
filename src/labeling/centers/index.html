@@ -13,7 +13,7 @@
 <label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
 <label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option></select>
 <label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
-<p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo. Las cajas punteadas son las anotaciones anteriores y sirven solo de guía.</p>
+<p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo. Las cajas celestes son las anotaciones anteriores y sirven solo de guía para encontrar el daño.</p>
 <label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
 <label for="note">Nota</label><textarea id="note" placeholder="Obligatoria si necesita revisión"></textarea>
 <button id="done" class="primary" style="width:100%;margin-top:10px" title="Marca la imagen como revisada, guarda y pasa a la siguiente pendiente (Enter)">✓ Revisada y siguiente</button>
@@ -59,8 +59,10 @@ async function flush(){
  try{await saving}finally{saving=null}
 }
 
-function progress(){const batch=rows.filter(x=>x.assigned_reviewer===activeReviewer);const done=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${done} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote'}
-function indices(){return rows.flatMap((x,i)=>x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
+// Las negativas confirmadas (sin cajas ni centros) quedan en el dataset pero no se etiquetan.
+function labelable(x){return (x.guide_boxes||[]).length>0||x.record.objects.center.length>0}
+function progress(){const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);const done=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${done} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote'}
+function indices(){return rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
 function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`+(rows[i].record.status==='reviewed'?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
 
 async function go(next){
@@ -83,8 +85,11 @@ function draw(){
  if(image&&image.getAttribute('href')!==href)image.remove();
  canvas.setAttribute('viewBox',`0 0 ${record.width} ${record.height}`);
  if(!canvas.querySelector('image'))canvas.prepend(svg('image',{href,width:record.width,height:record.height,'pointer-events':'none'}));
- if($('guides').checked)for(const b of rows[index].guide_boxes||[])canvas.append(svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:'none',stroke:guideColor,'stroke-width':1.5,'stroke-dasharray':'6 4','vector-effect':'non-scaling-stroke','pointer-events':'none'}));
- const r=9/zoomFactor(), arm=16/zoomFactor();
+ if($('guides').checked)for(const b of rows[index].guide_boxes||[]){
+  canvas.append(svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:guideColor,'fill-opacity':.12,stroke:'#000','stroke-width':4,'stroke-opacity':.6,'vector-effect':'non-scaling-stroke','pointer-events':'none'}));
+  canvas.append(svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:'none',stroke:guideColor,'stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'}));
+ }
+ const r=6/zoomFactor(), arm=11/zoomFactor();
  centers().forEach(([x,y],i)=>{
   const color=i===selected?'#ffffff':pointColor, g=svg('g',{'data-point':i,style:'cursor:move'});
   g.append(svg('circle',{cx:x,cy:y,r:r*1.6,fill:'transparent'}));
