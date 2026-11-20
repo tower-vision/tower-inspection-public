@@ -11,10 +11,14 @@ import argparse
 import importlib.util
 import json
 import math
+import sys
 from copy import deepcopy
 from datetime import datetime
+from functools import lru_cache
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
+from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
 
@@ -29,6 +33,10 @@ REVIEWERS = boxes.REVIEWERS
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_GUIDES = ROOT / "data/annotations/detection/metadata.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
+DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/resnet18_layer4_1024_reviewed_20261120/last.pt"
+
+if __package__ in (None, ""):
+    sys.path.insert(0, str(ROOT))
 
 
 class CenterStore(boxes.Store):
@@ -113,16 +121,56 @@ class CenterStore(boxes.Store):
             return self.entry(updated)
 
 
-def make_handler(store):
-    """Usa el manejador HTTP del visor de cajas, sirviendo el HTML de centros."""
+def make_handler(store, weights=DEFAULT_WEIGHTS):
+    """Sirve el HTML de centros y calcula los mapas de calor a demanda."""
     base = boxes.make_handler(store)
+    heatmap_lock = Lock()
+    renderer = None
+
+    @lru_cache(maxsize=64)
+    def heatmap(image_path):
+        nonlocal renderer
+        if renderer is None:
+            from src.labeling.centers.heatmaps import HeatmapRenderer
+
+            renderer = HeatmapRenderer(weights)
+        return renderer.render(image_path)
 
     class Handler(base):
         def do_GET(self):
-            if self.path == "/":
+            url = urlparse(self.path)
+            if url.path == "/":
                 self.respond(200, Path(__file__).with_name("index.html").read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/api/heatmap":
+                self.serve_heatmap(url.query)
             else:
                 super().do_GET()
+
+        def serve_heatmap(self, query):
+            try:
+                index = int(parse_qs(query)["index"][0])
+                rows = store.read()
+                if not 0 <= index < len(rows):
+                    raise ValueError("Imagen inválida.")
+                image_path = store.image_path(rows[index])
+            except (ValueError, KeyError, OSError) as error:
+                self.respond(400, {"error": str(error)})
+                return
+
+            if not weights.is_file():
+                self.respond(503, {"error": "Faltan los pesos del modelo. Indicá el checkpoint con --weights."})
+                return
+            try:
+                with heatmap_lock:
+                    png = heatmap(image_path)
+            except (ImportError, OSError, RuntimeError, ValueError) as error:
+                self.log_error("Error al generar el mapa de calor: %s", error)
+                self.respond(503, {"error": "No se pudo generar el mapa de calor. Revisá la salida del servidor."})
+                return
+            try:
+                self.respond(200, png, "image/png")
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # El navegador cambió de foto mientras se calculaba el mapa.
 
     return Handler
 
@@ -135,11 +183,12 @@ def main():
     parser.add_argument("--guides", type=Path, default=DEFAULT_GUIDES, help="Inventario con las cajas que se muestran como guía")
     parser.add_argument("--batches", type=Path, help="Archivo de asignaciones de reviewers")
     parser.add_argument("--state-dir", type=Path, help="Carpeta de estado (por defecto: artifacts/centers)")
+    parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS, help="Checkpoint de center-voting para los mapas de calor")
     parser.add_argument("--port", type=int, default=8767)
     args = parser.parse_args()
     store = CenterStore(args.metadata, args.images, args.batches, args.state_dir, args.guides)
     print(f"{len(store.read())} imágenes. Abrí http://127.0.0.1:{args.port} (Ctrl+C para cerrar)", flush=True)
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, args.weights))
     try:
         server.serve_forever()
     except KeyboardInterrupt:
