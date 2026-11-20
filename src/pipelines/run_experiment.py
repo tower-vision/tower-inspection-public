@@ -76,6 +76,7 @@ def run_experiment(
             images_dir=images_dir,
             masks_dir=masks_dir,
             synthetic_data=config.pop("synthetic_data", None),
+            validation=config.get("validation", True),
         )
     elif task == "detection":
         metadata_path = metadata_path or DETECTION_METADATA

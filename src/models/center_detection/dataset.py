@@ -99,16 +99,18 @@ class CenterDataModule:
         fliplr: float = 0,
         color_jitter: float = 0,
         synthetic_data: Path | str | None = None,
+        validation: bool = True,
+        balance_towers: bool = True,
     ) -> None:
         train_samples = load_center_samples(data, "train")
-        val_samples = load_center_split(data, "val")
+        val_samples = load_center_split(data, "val") if validation else None
         if synthetic_data:
             train_samples.extend(load_center_samples(synthetic_data, "train"))
 
         towers = [tower_id for _, _, tower_id in train_samples]
         counts = Counter(towers)
         self.train_sampler = None
-        if len(counts) > 1 and None not in counts:
+        if balance_towers and len(counts) > 1 and None not in counts:
             self.train_sampler = WeightedRandomSampler(
                 [1 / counts[tower_id] for tower_id in towers],
                 num_samples=len(train_samples),
@@ -121,7 +123,9 @@ class CenterDataModule:
             fliplr,
             color_jitter,
         )
-        self.val_dataset = CenterDataset(val_samples, imgsz, stride)
+        self.val_dataset = (
+            CenterDataset(val_samples, imgsz, stride) if val_samples is not None else None
+        )
         self.batch_size = batch_size
         self.workers = workers
 
@@ -134,7 +138,9 @@ class CenterDataModule:
             num_workers=self.workers,
         )
 
-    def val_dataloader(self) -> DataLoader:
+    def val_dataloader(self) -> DataLoader | None:
+        if self.val_dataset is None:
+            return None
         return DataLoader(
             self.val_dataset,
             batch_size=self.batch_size,

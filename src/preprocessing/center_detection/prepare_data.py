@@ -55,6 +55,7 @@ def prepare_data(
     images_dir: Path | None = None,
     synthetic_data: Path | str | None = None,
     masks_dir: Path | None = None,
+    validation: bool = True,
 ) -> Path:
     """Prepara recortes a escala original y devuelve su manifiesto JSONL.
 
@@ -81,6 +82,7 @@ def prepare_data(
     ):
         raise FileExistsError(f"La salida debe ser nueva o vacía: {destination}")
 
+    selected_splits = ("train", "val", "test") if validation else ("train", "test")
     splits = {
         split: [
             (path, points, tower_id, "real")
@@ -88,7 +90,7 @@ def prepare_data(
                 metadata_path, split, images_dir=images_dir, required=split != "test"
             )
         ]
-        for split in ("train", "val", "test")
+        for split in selected_splits
     }
     if synthetic_data is not None:
         splits["train"].extend(

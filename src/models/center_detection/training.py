@@ -88,7 +88,7 @@ class CenterTrainer:
     def fit(
         self,
         train_loader: DataLoader,
-        val_loader: DataLoader,
+        val_loader: DataLoader | None,
         epochs: int,
         output: Path,
         *,
@@ -102,15 +102,17 @@ class CenterTrainer:
 
         for epoch in range(1, epochs + 1):
             train_loss = self.train_loop(train_loader)
-            val_loss = self.val_loop(val_loader)
-            if not isfinite(train_loss) or not isfinite(val_loss):
+            val_loss = self.val_loop(val_loader) if val_loader is not None else None
+            if not isfinite(train_loss) or (val_loss is not None and not isfinite(val_loss)):
                 raise RuntimeError("El entrenamiento produjo una pérdida no finita")
 
             lr = self.optimizer.param_groups[0]["lr"]
             status = (
                 f"Epoch {epoch}/{epochs}  lr={lr:.2g}"
-                f"  train={train_loss:.4f}  val={val_loss:.4f}"
+                f"  train={train_loss:.4f}"
             )
+            if val_loss is not None:
+                status += f"  val={val_loss:.4f}"
             f1 = 0.0
             if validation_metrics is not None:
                 metrics = validation_metrics()
@@ -125,15 +127,16 @@ class CenterTrainer:
                 pending_checkpoint.unlink(missing_ok=True)
             print(status, flush=True)
 
-            score = (f1, -val_loss)
-            if score > best_score:
-                best_score, best_epoch = score, epoch
-                self.model.save_weights(output, "best.pt")
-            elif epoch - best_epoch >= self.patience:
-                break
+            if val_loss is not None:
+                score = (f1, -val_loss)
+                if score > best_score:
+                    best_score, best_epoch = score, epoch
+                    self.model.save_weights(output, "best.pt")
+                elif epoch - best_epoch >= self.patience:
+                    break
             self.scheduler.step()
 
-        return output / "best.pt"
+        return output / "best.pt" if val_loader is not None else last_checkpoint
 
 
 def _validate_config(config: dict, stride: int) -> None:
@@ -200,6 +203,8 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         "fliplr": 0.5,
         "color_jitter": 0,
         "synthetic_data": None,
+        "validation": True,
+        "balance_towers": True,
         "warmup_epochs": 0,
         "min_lr_ratio": 1.0,
         "focal_gamma": 0.0,
@@ -227,11 +232,13 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         fliplr=config["fliplr"],
         color_jitter=config["color_jitter"],
         synthetic_data=config["synthetic_data"],
+        validation=config["validation"],
+        balance_towers=config["balance_towers"],
     )
     train_loader = data.train_dataloader()
     val_loader = data.val_dataloader()
     validation_metrics = None
-    if (confidence := config["val_confidence"]) is not None:
+    if data.val_dataset is not None and (confidence := config["val_confidence"]) is not None:
         validation_metrics = partial(
             model._evaluate_samples,
             data.val_dataset.samples,
