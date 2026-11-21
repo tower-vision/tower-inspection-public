@@ -15,7 +15,7 @@
 <aside>
 <div class="row"><button id="prev">← Anterior</button><button id="next">Siguiente →</button></div>
 <label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
-<label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option></select>
+<label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option><option value="unchecked">Revisadas sin repasar</option></select>
 <label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
 <p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo. Las cajas celestes son las anotaciones anteriores y sirven solo de guía para encontrar el daño.</p>
 <label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
@@ -68,7 +68,7 @@ async function flush(){
  saving=(async()=>{while(dirty){
   if(!activeReviewer)throw Error('Seleccioná tu reviewer para guardar.');
   const rev=revision, savedIndex=index;
-  const payload={index,version:rows[index].version,objects:{center:structuredClone(centers())},status:$('status').value,note:$('note').value,reviewer:activeReviewer};
+  const payload={index,version:rows[index].version,objects:{center:structuredClone(centers())},status:$('status').value,note:$('note').value,reviewer:activeReviewer,rechecked:!!record.rechecked};
   message('Guardando…');
   const result=await request('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
   rows[savedIndex]=result;if(rev===revision){dirty=false;if(savedIndex===index)record=structuredClone(result.record)}
@@ -79,9 +79,15 @@ async function flush(){
 
 // Las negativas confirmadas (sin cajas ni centros) quedan en el dataset pero no se etiquetan.
 function labelable(x){return (x.guide_boxes||[]).length>0||x.record.objects.center.length>0}
-function progress(){const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);const done=batch.filter(x=>x.record.status==='reviewed').length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${done} / ${batch.length} revisadas`:'Elegí un reviewer para abrir su lote'}
-function indices(){return rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&(!$('filter').value||x.record.status===$('filter').value)?[i]:[])}
-function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`+(rows[i].record.status==='reviewed'?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
+// Repaso: segunda mirada a una imagen ya revisada (por ejemplo, con el mapa de calor).
+const isReviewed=x=>x.record.status==='reviewed', isRechecked=x=>!!x.record.rechecked;
+const needsWork=x=>!isReviewed(x)||!isRechecked(x);
+function progress(){const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);const done=batch.filter(isReviewed).length,checked=batch.filter(isRechecked).length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${done} / ${batch.length} revisadas · repaso ${checked} / ${batch.length}`:'Elegí un reviewer para abrir su lote'}
+function matchesFilter(x){const f=$('filter').value;return !f||(f==='unchecked'?isReviewed(x)&&!isRechecked(x):x.record.status===f)}
+function indices(){return rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[])}
+// Primero lo pendiente; si el lote ya está revisado, la primera imagen sin repasar.
+function firstToDo(m){return m.find(i=>!isReviewed(rows[i]))??m.find(i=>!isRechecked(rows[i]))??m[0]}
+function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`+(isRechecked(rows[i])?' ✓✓':isReviewed(rows[i])?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
 
 function resetHeatmap(){
  heatmapRequest?.abort();
@@ -201,16 +207,16 @@ $('guides').onchange=()=>{localStorage.setItem('tower-center-guides',$('guides')
 $('save').onclick=()=>{if(record)mark();flush().catch(e=>message(e.message,true))};
 $('done').onclick=async()=>{
  if(!record||!ready)return;
- try{$('status').value='reviewed';mark();await flush();
-  const m=indices(),after=m.filter(i=>i>index&&rows[i].record.status!=='reviewed');
-  const next=after[0]??m.find(i=>rows[i].record.status!=='reviewed');
-  if(next!==undefined)await go(next);else message('No quedan imágenes pendientes en este filtro.');
+ try{if(isReviewed(rows[index]))record.rechecked=true;$('status').value='reviewed';mark();await flush();
+  const m=indices(),after=m.filter(i=>i>index&&needsWork(rows[i]));
+  const next=after[0]??m.find(i=>needsWork(rows[i]));
+  if(next!==undefined)await go(next);else message('No quedan imágenes pendientes ni sin repasar en este filtro.');
  }catch(e){message(e.message,true)}
 };
 function clearImage(){undoHistory=[];ready=false;updateUndo();resetHeatmap();record=null;index=-1;selected=-1;$('photo').removeAttribute('href');$('annotations').replaceChildren();$('points').replaceChildren();$('filename').textContent='';$('status').value='pending';$('note').value='';populate()}
 $('reviewer').onchange=async()=>{
  const nextReviewer=$('reviewer').value;$('reviewer').disabled=true;
- try{await flush();activeReviewer=nextReviewer;localStorage.setItem('tower-center-reviewer',activeReviewer);$('tower').value='';$('filter').value='';clearImage();progress();const m=indices();if(m.length)await go(m.find(i=>rows[i].record.status==='pending')??m[0]);else message('Seleccioná un reviewer para abrir su lote.')}
+ try{await flush();activeReviewer=nextReviewer;localStorage.setItem('tower-center-reviewer',activeReviewer);$('tower').value='';$('filter').value='';clearImage();progress();const m=indices();if(m.length)await go(firstToDo(m));else message('Seleccioná un reviewer para abrir su lote.')}
  catch(e){$('reviewer').value=activeReviewer;message(e.message,true)}finally{$('reviewer').disabled=false}
 };
 $('status').onchange=mark;$('note').oninput=mark;
@@ -219,7 +225,7 @@ $('prev').onclick=()=>{const a=indices();go(a[a.indexOf(index)-1]??index)};
 $('next').onclick=()=>{const a=indices();go(a[a.indexOf(index)+1]??index)};
 for(const id of ['tower','filter'])$(id).onchange=async()=>{try{await flush();const m=indices();populate();if(m.length)go(m.includes(index)?index:m[0]);else{clearImage();message('No hay imágenes con este filtro.')}}catch(e){message(e.message,true)}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const t of [...new Set(rows.map(x=>x.record.tower_id))].sort()){const o=document.createElement('option');o.value=t;o.textContent=t;$('tower').append(o)}progress();const m=indices();populate();if(m.length)await go(m.find(i=>rows[i].record.status==='pending')??m[0]);else message('Seleccioná Cata, Patru o Mathi para abrir su lote.')}catch(e){message(e.message,true)}})();
+(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const t of [...new Set(rows.map(x=>x.record.tower_id))].sort()){const o=document.createElement('option');o.value=t;o.textContent=t;$('tower').append(o)}progress();const m=indices();populate();if(m.length)await go(firstToDo(m));else message('Seleccioná Cata, Patru o Mathi para abrir su lote.')}catch(e){message(e.message,true)}})();
 }
 </script>
 </html>
