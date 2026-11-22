@@ -27,6 +27,9 @@ _boxes_spec = importlib.util.spec_from_file_location(
 )
 boxes = importlib.util.module_from_spec(_boxes_spec)
 _boxes_spec.loader.exec_module(boxes)
+# Esta copia del módulo es solo del visor de centros: "rechecked" marca el repaso de una
+# imagen ya revisada y se guarda junto al estado de revisión, no en las etiquetas.
+boxes.REVIEW_FIELDS = (*boxes.REVIEW_FIELDS, "rechecked")
 
 ROOT = boxes.ROOT
 REVIEWERS = boxes.REVIEWERS
@@ -81,6 +84,9 @@ class CenterStore(boxes.Store):
             note = payload.get("note", "")
             if not isinstance(note, str) or (status == "needs_review" and not note.strip()):
                 raise ValueError("Agregá una nota para indicar qué falta revisar.")
+            rechecked = payload.get("rechecked", False)
+            if type(rechecked) is not bool:
+                raise ValueError("La marca de repaso debe ser verdadera o falsa.")
             centers = payload.get("objects", {}).get("center")
             if not isinstance(centers, list):
                 raise ValueError("Los centros deben ser una lista.")
@@ -105,6 +111,10 @@ class CenterStore(boxes.Store):
             updated.update(status=status, reviewer=reviewer)
             if status == "reviewed":
                 updated["center_source"] = "manual"
+            if rechecked:
+                updated["rechecked"] = True
+            else:
+                updated.pop("rechecked", None)
             if note.strip():
                 updated["note"] = note.strip()
             else:
