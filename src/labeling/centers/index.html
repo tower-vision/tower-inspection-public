@@ -77,17 +77,30 @@ async function flush(){
  try{await saving}finally{saving=null}
 }
 
-// Las negativas confirmadas (sin cajas ni centros) quedan en el dataset pero no se etiquetan.
-function labelable(x){return (x.guide_boxes||[]).length>0||x.record.objects.center.length>0}
+const inRound=x=>x.round_priority!==undefined;
+const imageOrder=i=>rows[i].round_priority??i;
+function labelable(x){return inRound(x)||(x.guide_boxes||[]).length>0||x.record.objects.center.length>0}
 // Repaso: segunda mirada a una imagen ya revisada (por ejemplo, con el mapa de calor).
 const isReviewed=x=>x.record.status==='reviewed', isRechecked=x=>!!x.record.rechecked;
 const needsWork=x=>!isReviewed(x)||!isRechecked(x);
-function progress(){const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);const done=batch.filter(isReviewed).length,checked=batch.filter(isRechecked).length;$('progress').textContent=activeReviewer?`${activeReviewer}: ${done} / ${batch.length} revisadas · repaso ${checked} / ${batch.length}`:'Elegí un reviewer para abrir su lote'}
+function progress(){
+ if(!activeReviewer){$('progress').textContent='Elegí un reviewer para abrir su lote';return}
+ const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);
+ const checked=batch.filter(x=>!needsWork(x)).length;
+ $('progress').textContent=batch.some(inRound)?`${activeReviewer}: ${checked} / ${batch.length} repasadas`:`${activeReviewer}: ${batch.filter(isReviewed).length} / ${batch.length} revisadas · repaso ${batch.filter(isRechecked).length} / ${batch.length}`;
+}
 function matchesFilter(x){const f=$('filter').value;return !f||(f==='unchecked'?isReviewed(x)&&!isRechecked(x):x.record.status===f)}
-function indices(){return rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[])}
+function indices(){
+ if(!activeReviewer)return [];
+ const visible=rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[]);
+ return visible.sort((a,b)=>imageOrder(a)-imageOrder(b));
+}
 // Primero lo pendiente; si el lote ya está revisado, la primera imagen sin repasar.
-function firstToDo(m){return m.find(i=>!isReviewed(rows[i]))??m.find(i=>!isRechecked(rows[i]))??m[0]}
-function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${i+1} · ${rows[i].record.file_name.split('/').pop()}`+(isRechecked(rows[i])?' ✓✓':isReviewed(rows[i])?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
+function firstToDo(m){
+ if(m.length&&inRound(rows[m[0]]))return m.find(i=>needsWork(rows[i]))??m[0];
+ return m.find(i=>!isReviewed(rows[i]))??m.find(i=>!isRechecked(rows[i]))??m[0];
+}
+function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${rows[i].round_priority??i+1} · ${rows[i].record.file_name.split('/').pop()}`+(isRechecked(rows[i])?' ✓✓':isReviewed(rows[i])?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
 
 function resetHeatmap(){
  heatmapRequest?.abort();
@@ -207,9 +220,9 @@ $('guides').onchange=()=>{localStorage.setItem('tower-center-guides',$('guides')
 $('save').onclick=()=>{if(record)mark();flush().catch(e=>message(e.message,true))};
 $('done').onclick=async()=>{
  if(!record||!ready)return;
- try{if(isReviewed(rows[index]))record.rechecked=true;$('status').value='reviewed';mark();await flush();
-  const m=indices(),after=m.filter(i=>i>index&&needsWork(rows[i]));
-  const next=after[0]??m.find(i=>needsWork(rows[i]));
+ try{if(inRound(rows[index])||isReviewed(rows[index]))record.rechecked=true;$('status').value='reviewed';mark();await flush();
+  const m=indices();
+  const next=m.find(i=>imageOrder(i)>imageOrder(index)&&needsWork(rows[i]))??m.find(i=>needsWork(rows[i]));
   if(next!==undefined)await go(next);else message('No quedan imágenes pendientes ni sin repasar en este filtro.');
  }catch(e){message(e.message,true)}
 };
@@ -225,7 +238,7 @@ $('prev').onclick=()=>{const a=indices();go(a[a.indexOf(index)-1]??index)};
 $('next').onclick=()=>{const a=indices();go(a[a.indexOf(index)+1]??index)};
 for(const id of ['tower','filter'])$(id).onchange=async()=>{try{await flush();const m=indices();populate();if(m.length)go(m.includes(index)?index:m[0]);else{clearImage();message('No hay imágenes con este filtro.')}}catch(e){message(e.message,true)}};
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const t of [...new Set(rows.map(x=>x.record.tower_id))].sort()){const o=document.createElement('option');o.value=t;o.textContent=t;$('tower').append(o)}progress();const m=indices();populate();if(m.length)await go(firstToDo(m));else message('Seleccioná Cata, Patru o Mathi para abrir su lote.')}catch(e){message(e.message,true)}})();
+(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const t of [...new Set(rows.filter(x=>x.assigned_reviewer).map(x=>x.record.tower_id))].sort()){const o=document.createElement('option');o.value=t;o.textContent=t;$('tower').append(o)}progress();const m=indices();populate();if(m.length)await go(firstToDo(m));else message('Seleccioná Cata, Patru o Mathi para abrir su lote.')}catch(e){message(e.message,true)}})();
 }
 </script>
 </html>

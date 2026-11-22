@@ -21,22 +21,25 @@ from threading import Lock
 from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
+from huggingface_hub import hf_hub_download
+from huggingface_hub.errors import HfHubHTTPError
 
 _boxes_spec = importlib.util.spec_from_file_location(
     "boxes_server", Path(__file__).resolve().parents[1] / "boxes" / "server.py"
 )
 boxes = importlib.util.module_from_spec(_boxes_spec)
 _boxes_spec.loader.exec_module(boxes)
-# Esta copia del módulo es solo del visor de centros: "rechecked" marca el repaso de una
-# imagen ya revisada y se guarda junto al estado de revisión, no en las etiquetas.
-boxes.REVIEW_FIELDS = (*boxes.REVIEW_FIELDS, "rechecked")
+# Los repasos se guardan junto al estado de revisión del visor de centros.
+boxes.REVIEW_FIELDS = (*boxes.REVIEW_FIELDS, "rechecked", "rechecked_rounds")
 
 ROOT = boxes.ROOT
 REVIEWERS = boxes.REVIEWERS
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_GUIDES = ROOT / "data/annotations/detection/metadata.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
-DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/reviewed_all_20261121/last.pt"
+DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/all_real_25e/last.pt"
+WEIGHTS_REPO = "tower-vision/tower-weights"
+WEIGHTS_FILENAME = "center_detection/all_real_25e/last.pt"
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
@@ -45,7 +48,12 @@ if __package__ in (None, ""):
 class CenterStore(boxes.Store):
     """Almacén del visor de cajas adaptado a puntos [x, y]."""
 
-    def __init__(self, metadata, images, batches=None, state_dir=None, guides=None):
+    def __init__(self, metadata, images, batches=None, state_dir=None, guides=None, *, review_round=None):
+        if batches is not None and review_round is not None:
+            raise ValueError("Elegí un reparto general o una ronda de repaso.")
+        self.round_path = Path(review_round) if review_round is not None else None
+        self.round_id = None
+        self.round_priorities = {}
         super().__init__(metadata, images, batches, state_dir or DEFAULT_STATE)
         self.guides = {}
         if guides and Path(guides).exists():
@@ -54,9 +62,45 @@ class CenterStore(boxes.Store):
                     row = json.loads(line)
                     self.guides[row["file_name"]] = row.get("objects", {}).get("bbox", [])
 
+    def load_batches(self):
+        if self.round_path is None:
+            return super().load_batches()
+        round_data = json.loads(self.round_path.read_text(encoding="utf-8"))
+        round_id = round_data.get("round_id")
+        entries = round_data.get("assignments")
+        if not isinstance(round_id, str) or not round_id.strip() or not isinstance(entries, list) or not entries:
+            raise ValueError(f"Ronda de repaso inválida: {self.round_path}")
+
+        inventory = {(r["tower_id"], r["file_name"]): r.get("split") for r in self.read()}
+        assignments = {}
+        counts = dict.fromkeys(REVIEWERS, 0)
+        for entry in entries:
+            key = (entry["tower_id"], entry["file_name"])
+            reviewer = entry["reviewer"]
+            if key not in inventory or key in assignments or reviewer not in counts:
+                raise ValueError(f"Asignación de repaso inválida: {key[1]}")
+            if entry.get("split") != inventory[key]:
+                raise ValueError(f"Cambió el split de una imagen de la ronda: {key[1]}")
+            counts[reviewer] += 1
+            assignments[key] = reviewer
+            self.round_priorities[key] = counts[reviewer]
+        self.round_id = round_id
+        return assignments
+
+    def assigned_reviewer(self, record):
+        if self.round_id is None:
+            return super().assigned_reviewer(record)
+        return self.assignments.get((record["tower_id"], record["file_name"]))
+
     def entry(self, record):
         """Agrega las cajas de detección de la misma foto como guía de solo lectura."""
-        return {**super().entry(record), "guide_boxes": self.guides.get(record["file_name"], [])}
+        entry = super().entry(record)
+        entry["guide_boxes"] = self.guides.get(record["file_name"], [])
+        priority = self.round_priorities.get((record["tower_id"], record["file_name"]))
+        if priority is not None:
+            entry["round_priority"] = priority
+            entry["record"] = {**record, "rechecked": self.round_id in record.get("rechecked_rounds", ())}
+        return entry
 
     def save(self, payload):
         """Valida y guarda los centros, el estado y la nota de una imagen.
@@ -76,8 +120,11 @@ class CenterStore(boxes.Store):
             reviewer = payload.get("reviewer", "")
             if reviewer not in REVIEWERS:
                 raise ValueError("Seleccioná Cata, Patru o Mathi como reviewer.")
-            if reviewer != self.assigned_reviewer(original):
-                raise ValueError("Esta imagen pertenece al lote de " + self.assigned_reviewer(original) + ".")
+            assigned = self.assigned_reviewer(original)
+            if not assigned:
+                raise ValueError("Esta imagen no pertenece a la ronda de repaso.")
+            if reviewer != assigned:
+                raise ValueError("Esta imagen pertenece al lote de " + assigned + ".")
             status = payload.get("status")
             if status not in boxes.STATUSES:
                 raise ValueError("Estado inválido.")
@@ -111,7 +158,17 @@ class CenterStore(boxes.Store):
             updated.update(status=status, reviewer=reviewer)
             if status == "reviewed":
                 updated["center_source"] = "manual"
-            if rechecked:
+            if self.round_id is not None:
+                completed = set(updated.get("rechecked_rounds", ()))
+                if rechecked and status == "reviewed":
+                    completed.add(self.round_id)
+                else:
+                    completed.discard(self.round_id)
+                if completed:
+                    updated["rechecked_rounds"] = sorted(completed)
+                else:
+                    updated.pop("rechecked_rounds", None)
+            elif rechecked:
                 updated["rechecked"] = True
             else:
                 updated.pop("rechecked", None)
@@ -131,7 +188,17 @@ class CenterStore(boxes.Store):
             return self.entry(updated)
 
 
-def make_handler(store, weights=DEFAULT_WEIGHTS):
+def resolve_weights(weights: Path | None) -> Path:
+    if weights is not None:
+        if not weights.is_file():
+            raise FileNotFoundError(f"No existe el checkpoint indicado: {weights}")
+        return weights
+    if DEFAULT_WEIGHTS.is_file():
+        return DEFAULT_WEIGHTS
+    return Path(hf_hub_download(repo_id=WEIGHTS_REPO, filename=WEIGHTS_FILENAME))
+
+
+def make_handler(store, weights=None):
     """Sirve el HTML de centros y calcula los mapas de calor a demanda."""
     base = boxes.make_handler(store)
     heatmap_lock = Lock()
@@ -143,7 +210,7 @@ def make_handler(store, weights=DEFAULT_WEIGHTS):
         if renderer is None:
             from src.labeling.centers.heatmaps import HeatmapRenderer
 
-            renderer = HeatmapRenderer(weights)
+            renderer = HeatmapRenderer(resolve_weights(weights))
         return renderer.render(image_path)
 
     class Handler(base):
@@ -167,12 +234,13 @@ def make_handler(store, weights=DEFAULT_WEIGHTS):
                 self.respond(400, {"error": str(error)})
                 return
 
-            if not weights.is_file():
-                self.respond(503, {"error": "Faltan los pesos del modelo. Indicá el checkpoint con --weights."})
-                return
             try:
                 with heatmap_lock:
                     png = heatmap(image_path)
+            except (FileNotFoundError, HfHubHTTPError) as error:
+                self.log_error("No se pudo obtener el checkpoint de center-voting: %s", error)
+                self.respond(503, {"error": "No se pudo obtener el checkpoint. Revisá el acceso a Hugging Face o indicá un archivo local con --weights."})
+                return
             except (ImportError, OSError, RuntimeError, ValueError) as error:
                 self.log_error("Error al generar el mapa de calor: %s", error)
                 self.respond(503, {"error": "No se pudo generar el mapa de calor. Revisá la salida del servidor."})
@@ -191,13 +259,20 @@ def main():
     parser.add_argument("--metadata", type=Path, default=DEFAULT_METADATA)
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     parser.add_argument("--guides", type=Path, default=DEFAULT_GUIDES, help="Inventario con las cajas que se muestran como guía")
-    parser.add_argument("--batches", type=Path, help="Archivo de asignaciones de reviewers")
+    groups = parser.add_mutually_exclusive_group()
+    groups.add_argument("--batches", type=Path, help="Archivo de asignaciones de reviewers")
+    groups.add_argument("--round", type=Path, help="Archivo con los lotes de una ronda de repaso")
     parser.add_argument("--state-dir", type=Path, help="Carpeta de estado (por defecto: artifacts/centers)")
-    parser.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS, help="Checkpoint de center-voting para los mapas de calor")
+    parser.add_argument("--weights", type=Path, help="Checkpoint local de center-voting. Por defecto usa el modelo de 25 épocas del proyecto.")
     parser.add_argument("--port", type=int, default=8767)
     args = parser.parse_args()
-    store = CenterStore(args.metadata, args.images, args.batches, args.state_dir, args.guides)
-    print(f"{len(store.read())} imágenes. Abrí http://127.0.0.1:{args.port} (Ctrl+C para cerrar)", flush=True)
+    review_round = args.round
+    if review_round is None and args.batches is None and args.metadata.resolve() == DEFAULT_METADATA.resolve():
+        default_round = (args.state_dir or DEFAULT_STATE) / "metadata_center_relabel_round.json"
+        if default_round.is_file():
+            review_round = default_round
+    store = CenterStore(args.metadata, args.images, args.batches, args.state_dir, args.guides, review_round=review_round)
+    print(f"{len(store.assignments)} imágenes. Abrí http://127.0.0.1:{args.port} (Ctrl+C para cerrar)", flush=True)
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, args.weights))
     try:
         server.serve_forever()
