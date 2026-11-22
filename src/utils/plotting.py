@@ -15,7 +15,7 @@ from PIL import Image
 
 from src.cropping import CropConfig, Cropper
 from src.cropping.geometry import cut_window, grid_windows, transform_box, xywh_to_xyxy
-from src.cropping.labels import load_annotations, window_labels
+from src.cropping.labels import window_labels
 from src.cropping.structure import load_structure_mask, prepare_mask
 from src.utils.images import read_image
 
@@ -59,13 +59,12 @@ def _boxes(ax, boxes, color="lime"):
 
 
 def plot_synthetic_batch(synthetic_dir, n=6):
-    """Muestra hasta n imágenes sintéticas al azar con sus cajas y etiquetas."""
+    """Muestra hasta n imágenes sintéticas al azar con sus centros anotados."""
     if n < 1:
         raise ValueError("n debe ser positivo.")
     synthetic_dir = Path(synthetic_dir)
-    records = list(
-        load_annotations(synthetic_dir / "synthetic_annotations.jsonl").values()
-    )
+    with (synthetic_dir / "synthetic_annotations.jsonl").open(encoding="utf-8") as stream:
+        records = [json.loads(line) for line in stream if line.strip()]
     count = min(n, len(records))
     if not count:
         return
@@ -78,13 +77,12 @@ def plot_synthetic_batch(synthetic_dir, n=6):
     for ax, record in zip(axes.flat, random.sample(records, count)):
         with Image.open(synthetic_dir / record["file_name"]) as image:
             ax.imshow(image.convert("RGB"))
-        for x, y, w, h in record["objects"]["bbox"]:
-            ax.add_patch(
-                Rectangle((x, y), w, h, fill=False, edgecolor="lime", linewidth=2)
-            )
-            ax.text(x, y, "coating_loss", color="lime", fontsize=8, va="bottom")
+        points = record["objects"]["center"]
+        if points:
+            x, y = zip(*points)
+            ax.scatter(x, y, s=20, c="lime", edgecolors="black", linewidths=0.7)
         ax.set_title(
-            f"{Path(record['file_name']).stem} · {len(record['objects']['bbox'])} cajas",
+            f"{Path(record['file_name']).stem} · {len(points)} centros",
             fontsize=9,
         )
     for ax in axes.flat:

@@ -43,15 +43,19 @@ class HeatmapRenderer:
                 window.y0 : window.y0 + window.height,
                 window.x0 : window.x0 + window.width,
             ]
-            np.maximum(region, tile[:window.height, :window.width], out=region)
+            np.maximum(region, tile[: window.height, : window.width], out=region)
 
         layer = Image.fromarray(scores).reduce(stride)
         palette = []
+        alpha = bytearray()
         for score in range(256):
-            confidence = score / 255
-            palette.extend((round(130 + 125 * confidence), 25, 235))
-        alpha = bytes(round(215 * (score / 255) ** 1.3) for score in range(256))
+            # Deja transparente el fondo y limita la opacidad para preservar el detalle.
+            intensity = min(max((score - 6) / 170, 0.0), 1.0) ** 0.75
+            palette.extend(
+                (round(135 + 55 * intensity), round(35 + 40 * intensity), 245)
+            )
+            alpha.append(round(92 * intensity))
         layer.putpalette(palette)
         buffer = BytesIO()
-        layer.save(buffer, "PNG", transparency=alpha)
+        layer.save(buffer, "PNG", transparency=bytes(alpha))
         return buffer.getvalue()

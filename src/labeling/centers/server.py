@@ -33,7 +33,7 @@ REVIEWERS = boxes.REVIEWERS
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_GUIDES = ROOT / "data/annotations/detection/metadata.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
-DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/resnet18_layer4_1024_reviewed_20261120/last.pt"
+DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/reviewed_all_20261121/last.pt"
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
