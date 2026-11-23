@@ -30,6 +30,35 @@ def show_photo_points(path, hits, ax=None, grid: int = 0, title: str | None = No
     return ax
 
 
+def photo_grid(index, hits, gt, n: int = 4):
+    """Las ``n`` fotos con más centros ubicados, con lo detectado (por estado) y lo anotado."""
+    import matplotlib.pyplot as plt
+
+    shown = hits.groupby("image").status.apply(lambda s: (s == "ok").sum()).nlargest(n).index
+    fig, axes = plt.subplots(2, (n + 1) // 2, figsize=(14, 10))
+    for ax, name in zip(axes.ravel(), shown):
+        show_photo_points(index[name], hits[hits.image == name], ax=ax, title=name)
+        g = gt[gt.image_name == name]
+        ax.scatter(g.x, g.y, marker="+", s=60, color="cyan", label="anotado")
+    axes.ravel()[0].legend(loc="lower right")
+    fig.tight_layout()
+    return fig
+
+
+def damages_figure(view, frame, points, title: str = "Daños detectados sobre la nube de T02"):
+    """Nube 3D con los puntos de ``plot_groups``: tamaño según cuántas detecciones junta cada uno."""
+    from src.reconstruction import visualization as viz
+
+    from .geometry import apply_frame
+
+    fig = viz.plot_cloud_3d(view, title)
+    for ok, color, label in ((True, "#2ca02c", "confirmado"), (False, "#e8751a", "una sola foto")):
+        sel = points[points.confirmado == ok]
+        fig.add_trace(hits_trace(apply_frame(frame, sel[["X", "Y", "Z"]].to_numpy()), name=label,
+                                 color=color, size=(3 + 2 * np.log2(sel.n)).to_numpy()))
+    return fig
+
+
 def hits_trace(X, name="hits", color="#e8751a", size=5):
     """Traza plotly (Scatter3d) para sumar a ``viz.plot_mesh_3d``. ``X`` debe estar
     en el marco de la malla mostrada (usar ``apply_frame`` si se transformó)."""

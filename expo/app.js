@@ -1,0 +1,616 @@
+/* App de la exposición: recorre el pipeline siguiendo una foto de T02.
+   Los datos vienen precalculados en data/data.js (ver build_data.py). */
+"use strict";
+
+const D = window.DATA;
+const $ = (s) => document.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt = (n) => Number(n).toLocaleString("es-AR");
+const pct = (x) => `${Math.round(x * 100)}%`;
+const IDLE_MS = 60000;   // sin tocar la pantalla → modo vidriera
+const AUTO_MS = 9000;    // tiempo por paso en modo vidriera
+
+const app = $("#app"), stage = $("#stage"), photo = $("#photo"), plotEl = $("#plot"), hud = $("#hud");
+const cover = $("#cover"), inset = $("#inset"), insetSvg = inset.querySelector("svg"), insetCap = inset.querySelector("figcaption");
+const controls = $("#controls"), statsEl = $("#stats"), stepsNav = $("#steps");
+const { w: W, h: H } = D.foto;
+const T = D.totales;
+photo.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const HAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v3.5A6.5 6.5 0 0 1 11.5 21h-1a6 6 0 0 1-4.6-2.2L3.5 15.6a1.6 1.6 0 0 1 2.4-2.1L9 16" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+const RESTART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function el(tag, attrs = {}, parent) {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function html(tag, attrs = {}, inner = "") {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (inner) e.innerHTML = inner;
+  return e;
+}
+
+/* ---------- piezas reutilizables ---------- */
+
+function drawPhoto(svg = photo) {
+  svg.innerHTML = "";
+  el("image", { href: D.foto.src, x: 0, y: 0, width: W, height: H }, svg);
+  return svg;
+}
+function drawCenters(svg, thr, r = 19) {
+  const g = el("g", {}, svg);
+  D.deteccion.centros.forEach(([x, y, c], i) => {
+    if (c >= thr) el("circle", { cx: x, cy: y, r, class: "dot hit", "data-i": i }, g);
+  });
+  return g;
+}
+function drawManual(svg, s = 30) {
+  const g = el("g", {}, svg);
+  for (const [x, y] of D.deteccion.manual) el("path", { d: `M${x - s} ${y}H${x + s}M${x} ${y - s}V${y + s}`, class: "man" }, g);
+  return g;
+}
+function showInset(box, caption, decorate, cls = "") {
+  inset.className = `inset ${cls}`;
+  insetSvg.setAttribute("viewBox", box.join(" "));
+  drawPhoto(insetSvg);
+  if (decorate) decorate(insetSvg);
+  insetCap.innerHTML = caption;
+  inset.hidden = false;
+}
+function around(x, y, half = 260) {
+  return [Math.min(Math.max(x - half, 0), W - 2 * half), Math.min(Math.max(y - half, 0), H - 2 * half), 2 * half, 2 * half];
+}
+function toSvg(evt, svg = photo) {
+  const p = svg.createSVGPoint();
+  p.x = evt.clientX; p.y = evt.clientY;
+  return p.matrixTransform(svg.getScreenCTM().inverse());
+}
+function tag(text, style, cls = "") {
+  hud.appendChild(html("span", { class: `tag ${cls}`, style }, text));
+}
+function legendHtml(items) {
+  return items.map(([c, t]) => `<span><i style="background:${c}"></i>${t}</span>`).join("");
+}
+function legendBox(items) {
+  hud.appendChild(html("div", { class: "legend-box" }, legendHtml(items)));
+}
+function toggle(label, on, onChange) {
+  const b = html("button", { class: "toggle", "aria-pressed": String(on) }, `<span>${label}</span><span class="sw" aria-hidden="true"></span>`);
+  b.onclick = () => { on = !on; b.setAttribute("aria-pressed", String(on)); onChange(on); };
+  return b;
+}
+function slider(label, { min, max, step, value }, scale, onInput) {
+  const box = html("div", { class: "card slider" });
+  box.innerHTML = `<label for="sl">${label}<output>${value.toFixed(2)}</output></label>
+    <input id="sl" type="range" min="${min}" max="${max}" step="${step}" value="${value}">
+    <div class="scale"><span>${scale[0]}</span><span>${scale[1]}</span></div>`;
+  const out = box.querySelector("output"), inp = box.querySelector("input");
+  inp.oninput = () => { out.textContent = (+inp.value).toFixed(2); onInput(+inp.value); };
+  return box;
+}
+
+/* ---------- 3D (Plotly) ---------- */
+
+const CLOUD_RGB = (() => {
+  const c = D.nube.rgb, out = new Array(c.length / 3);
+  for (let i = 0; i < out.length; i++) out[i] = `rgb(${c[3 * i]},${c[3 * i + 1]},${c[3 * i + 2]})`;
+  return out;
+})();
+const col = (a, k) => a.map((p) => p[k]);
+const LENSES = { 1: "Tele 70 mm", 2: "Gran angular 24 mm", 3: "Gran angular 24 mm", 4: "Alta resolución" };
+
+// Los mismos arreglos en cada dibujo: Plotly ve que la nube no cambió y no la vuelve a procesar.
+const CLOUD = { x: col(D.nube.xyz, 0), y: col(D.nube.xyz, 1), z: col(D.nube.xyz, 2) };
+function cloudTrace(opacity = 1) {
+  return { type: "scatter3d", mode: "markers", ...CLOUD,
+    marker: { size: 1.6, color: CLOUD_RGB, opacity }, hoverinfo: "skip" };
+}
+function segments(pairs) {
+  const x = [], y = [], z = [];
+  for (const [a, b] of pairs) { x.push(a[0], b[0], null); y.push(a[1], b[1], null); z.push(a[2], b[2], null); }
+  return { x, y, z };
+}
+function frustumTrace(color) {
+  const [c, ...k] = D.camaras.foto;
+  const pairs = k.map((p) => [c, p]).concat(k.map((p, i) => [p, k[(i + 1) % 4]]));
+  return { type: "scatter3d", mode: "lines", ...segments(pairs), line: { color, width: 5 }, hoverinfo: "skip" };
+}
+function plot3d(traces, eye) {
+  stage.dataset.view = "plot";
+  return drawPlot(traces, eye);
+}
+function drawPlot(traces, eye) {
+  plotEl.removeAllListeners?.("plotly_click");
+  const layout = {
+    paper_bgcolor: "rgba(0,0,0,0)", margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false,
+    scene: { aspectmode: "data", bgcolor: "rgba(0,0,0,0)", dragmode: "orbit",
+      xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
+      camera: { eye, center: { x: 0, y: 0, z: -0.1 } } },
+    hoverlabel: { font: { family: css("--font") } },
+  };
+  pendingPlot = Plotly.react(plotEl, traces, layout, { displayModeBar: false, responsive: true, plotGlPixelRatio: Math.max(2, devicePixelRatio) })
+    .then(() => Plotly.Plots.resize(plotEl));
+  return pendingPlot;
+}
+let pendingPlot = null;
+
+/* ---------- torre giratoria de la portada ----------
+   Render propio en canvas (sin Plotly): proyecta la nube girando sobre su eje vertical,
+   con z-buffer para que la estructura tape los puntos y daños de atrás. */
+
+/* overlays: grupos de puntos dibujados encima de la nube, cada uno {pts, color, r, bounds}.
+   bounds: el encuadre los incluye (p. ej. las cámaras alrededor de la torre). */
+function turntable(canvas, overlays = [], secondsPerTurn = 26) {
+  const P = D.nube.xyz, C = D.nube.rgb, N = P.length;
+  let x0 = 0, y0 = 0;
+  for (const [x, y] of P) { x0 += x; y0 += y; }
+  x0 /= N; y0 /= N;
+  let R = 0, zmin = Infinity, zmax = -Infinity;
+  const extent = (pts) => pts.forEach(([x, y, z]) => {
+    R = Math.max(R, Math.hypot(x - x0, y - y0)); zmin = Math.min(zmin, z); zmax = Math.max(zmax, z);
+  });
+  extent(P);
+  overlays.filter((o) => o.bounds).forEach((o) => extent(o.pts));
+  const zc = (zmin + zmax) / 2, elev = 0.16, ce = Math.cos(elev), se = Math.sin(elev);
+  const ctx = canvas.getContext("2d");
+  let w = 0, h = 0, img, zbuf, raf = 0;
+  const t0 = performance.now();
+
+  function frame(now) {
+    const dpr = Math.max(1, devicePixelRatio);
+    const W2 = Math.round(canvas.clientWidth * dpr), H2 = Math.round(canvas.clientHeight * dpr);
+    if (W2 !== w || H2 !== h) {
+      w = canvas.width = W2; h = canvas.height = H2;
+      img = ctx.createImageData(w, h); zbuf = new Float32Array(w * h);
+    }
+    const a = ((now - t0) / 1000) * (2 * Math.PI / secondsPerTurn), ca = Math.cos(a), sa = Math.sin(a);
+    const scale = Math.min((w * 0.96) / (2 * R), (h * 0.95) / ((zmax - zmin) * ce + 2 * R * se));
+    const cx = w / 2, cy = h / 2, px = Math.max(1, Math.round(1.3 * dpr));
+    const buf = img.data;
+    buf.fill(0); zbuf.fill(Infinity);
+    const project = (x, y, z) => {
+      x -= x0; y -= y0; z -= zc;
+      const xr = x * ca - y * sa, yr = x * sa + y * ca;
+      return [cx + xr * scale, cy - (z * ce + yr * se) * scale, yr * ce - z * se];
+    };
+    for (let i = 0; i < N; i++) {
+      const [u, v, d] = project(P[i][0], P[i][1], P[i][2]);
+      const u0 = u | 0, v0 = v | 0;
+      for (let dy = 0; dy < px; dy++) {
+        const yy = v0 + dy;
+        if (yy < 0 || yy >= h) continue;
+        for (let dx = 0; dx < px; dx++) {
+          const xx = u0 + dx;
+          if (xx < 0 || xx >= w) continue;
+          const k = yy * w + xx;
+          if (d < zbuf[k]) {
+            zbuf[k] = d;
+            const o = k * 4;
+            buf[o] = C[3 * i]; buf[o + 1] = C[3 * i + 1]; buf[o + 2] = C[3 * i + 2]; buf[o + 3] = 255;
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+    const tol = 0.06;                          // un punto tapado por la estructura no se dibuja
+    for (const o of overlays) {
+      ctx.fillStyle = o.color;
+      ctx.beginPath();
+      const r = o.r * dpr;
+      for (const [x, y, z] of o.pts) {
+        const [u, v, d] = project(x, y, z);
+        if (u < 0 || u >= w || v < 0 || v >= h || d > zbuf[(v | 0) * w + (u | 0)] + tol) continue;
+        ctx.moveTo(u + r, v);
+        ctx.arc(u, v, r, 0, 2 * Math.PI);
+      }
+      ctx.fill();
+    }
+    raf = requestAnimationFrame(frame);
+  }
+  raf = requestAnimationFrame(frame);
+  return () => cancelAnimationFrame(raf);
+}
+let stepCleanup = null;
+
+/* ---------- pasos ---------- */
+
+const STEPS = [
+  {
+    nav: "Inicio", cover: true,
+    render() {
+      cover.innerHTML = `
+        <div style="position:absolute;left:7.2rem;top:10rem;width:104rem;display:flex;flex-direction:column;gap:3.6rem">
+          <p class="mono">TRABAJO FINAL · VISIÓN ARTIFICIAL</p>
+          <h2 style="font-size:11.6rem">¿Dónde le falta <em>pintura</em> a la torre?</h2>
+          <p class="sub">Seguí una foto de dron desde el vuelo hasta un mapa 3D con cada desprendimiento de pintura de la estructura.</p>
+          <div style="display:flex;align-items:center;gap:2.8rem;margin-top:.8rem">
+            <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
+          </div>
+        </div>
+        <dl class="big-stats" style="position:absolute;left:7.2rem;bottom:7.2rem;width:104rem">
+          <div><dd>${fmt(T.fotos_registradas)}</dd><dt>FOTOS DE DRON</dt></div>
+          <div><dd>${fmt(D.nube.puntos)}</dd><dt>PUNTOS EN LA TORRE 3D</dt></div>
+          <div class="hl"><dd>${fmt(T.danos)}</dd><dt>DAÑOS UBICADOS</dt></div>
+        </dl>
+        <canvas id="turn" role="img" aria-label="Nube 3D de la torre girando, con las posiciones de las cámaras del dron alrededor" style="position:absolute;left:104rem;top:0;width:62rem;height:98.4rem"></canvas>
+        <div class="annot plain" style="left:168rem;top:24rem"><i style="background:#B8C4CE"></i>Cada punto es<br>una foto del dron</div>
+        <div class="annot plain" style="left:168rem;top:33rem"><i style="background:var(--tele)"></i>Fotos de cerca<br>con teleobjetivo</div>
+        <div style="position:absolute;left:168rem;top:44rem;font-family:var(--mono);font-size:1.4rem;line-height:1.7;letter-spacing:.08em;color:var(--muted)">NUBE DENSA · COLMAP<br>${fmt(T.fotos_registradas)} FOTOS UBICADAS</div>`;
+      $("#start").onclick = () => go(1);
+      const cams = D.camaras.centros.filter((c) => Math.hypot(c[0], c[1]) < 4.5);
+      const lens = (ids, color) => ({ pts: cams.filter((c) => ids.includes(c[3])), color, r: 2.4, bounds: true });
+      stepCleanup = turntable($("#turn"), [lens([2, 3], "#B8C4CE"), lens([1], css("--tele")), lens([4], css("--accent"))]);
+    },
+  },
+  {
+    nav: "Captura", kicker: "CAPTURA",
+    title: "Un dron recorre la torre",
+    lead: `Se tomaron ${fmt(T.fotos_registradas)} fotos desde distintas alturas y ángulos. Seguimos una de ellas por todo el proceso.`,
+    hint: "Buscamos los puntos donde la pintura se desprendió de la estructura.",
+    stats: () => [["Cámara", `${D.foto.modelo} · ${D.foto.focal35} mm`, "", true], ["Resolución", `${D.foto.w} × ${D.foto.h}`, "", true],
+      ["Altura del dron", D.foto.altura != null ? `${fmt(D.foto.altura)} m` : "—", "", true], ["Hora", (D.foto.fecha || "").slice(11, 16), "", true]],
+    render() {
+      stage.dataset.view = "photo"; drawPhoto();
+      tag(`${D.foto.nombre.replace(".JPG", "")} · ${W} × ${H} px`, "left:2rem;bottom:2rem");
+    },
+  },
+  {
+    nav: "Segmentación", kicker: "SEGMENTACIÓN",
+    title: "¿Qué es torre y qué es fondo?",
+    lead: "Un modelo de segmentación pinta cada píxel de la torre del frente. Desde acá, el pasto, los camiones y las estructuras del fondo quedan afuera.",
+    hint: "Arrastrá sobre la foto para comparar",
+    stats: () => [["De la foto es torre", pct(D.mascara.cobertura), "tower"], ["Se descarta", pct(1 - D.mascara.cobertura)]],
+    render() {
+      stage.dataset.view = "photo"; drawPhoto();
+      const clip = el("clipPath", { id: "cut" }, el("defs", {}, photo));
+      const rect = el("rect", { x: 0, y: 0, width: W, height: H }, clip);
+      el("rect", { x: 0, y: 0, width: W, height: H, class: "shade", "clip-path": "url(#cut)" }, photo);
+      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, "clip-path": "url(#cut)" }, photo);
+      const line = el("line", { y1: 0, y2: H, class: "divider" }, photo);
+      tag("FOTO ORIGINAL", "left:2rem;top:2rem");
+      tag("MÁSCARA · TORRE DEL FRENTE", "right:2rem;top:2rem", "tower");
+      const knob = html("div", { "aria-hidden": "true", style: "position:absolute;top:50%;width:6.4rem;height:6.4rem;margin:-3.2rem 0 0 -3.2rem;border-radius:50%;background:#fff;box-shadow:0 .6rem 2.4rem rgb(0 0 0 / .45);display:grid;place-items:center;pointer-events:none" },
+        '<svg viewBox="0 0 24 24" style="width:3rem;height:3rem"><path d="M9 6l-6 6 6 6M15 6l6 6-6 6" stroke="#0B0F12" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>');
+      hud.appendChild(knob);
+      const set = (x) => {
+        x = Math.max(0, Math.min(W, x));
+        rect.setAttribute("x", x); rect.setAttribute("width", W - x);
+        line.setAttribute("x1", x); line.setAttribute("x2", x);
+        knob.style.left = `${(100 * x) / W}%`;
+      };
+      let dragging = false;
+      photo.style.cursor = "ew-resize";
+      photo.onpointerdown = (e) => { dragging = true; photo.setPointerCapture(e.pointerId); set(toSvg(e).x); };
+      photo.onpointermove = (e) => { if (dragging) set(toSvg(e).x); };
+      photo.onpointerup = () => { dragging = false; };
+      let t0 = null;
+      const anim = (t) => {
+        t0 ??= t;
+        const k = Math.min((t - t0) / 1400, 1);
+        if (!dragging) set(W * (1 - 0.42 * (1 - (1 - k) ** 3)));
+        if (k < 1 && current === 2) requestAnimationFrame(anim);
+      };
+      requestAnimationFrame(anim);
+      controls.append(html("div", { class: "card row-card" }, '<span class="k">MODELO</span><span class="v">YOLO-seg · una máscara por foto</span>'));
+    },
+  },
+  {
+    nav: "Recortes", kicker: "RECORTES",
+    title: "Mirar de cerca, por partes",
+    lead: `Los daños miden pocos píxeles: si se achica la foto, desaparecen. Se recorre en ventanas de ${D.recortes.ventana} px que se solapan y solo se analizan las que tocan la torre.`,
+    hint: "Tocá una ventana celeste para verla como la ve el modelo",
+    stats: () => {
+      const v = D.recortes.ventanas;
+      return [["Ventanas analizadas", `${v.filter((w) => w[4]).length}<small style="font-size:.5em;color:var(--muted)"> / ${v.length}</small>`, "tower"],
+        ["Solapamiento", `${D.recortes.ventana - D.recortes.paso}<small style="font-size:.5em;color:var(--muted)"> px</small>`]];
+    },
+    render() {
+      stage.dataset.view = "photo"; drawPhoto();
+      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, opacity: 0.3 }, photo);
+      tag(`VENTANAS DE ${D.recortes.ventana} px · PASO ${D.recortes.paso} px`, "left:2rem;top:2rem");
+      const g = el("g", {}, photo);
+      const pick = (r, w) => {
+        g.querySelectorAll(".active").forEach((n) => n.classList.remove("active"));
+        r.classList.add("active");
+        showInset(w.slice(0, 4), `<span>ENTRADA DEL DETECTOR</span><b>${w[2]} × ${w[3]} px</b>`);
+      };
+      const ex = D.recortes.ejemplo, n = D.recortes.ventanas.length;
+      D.recortes.ventanas.forEach((w, i) => {
+        const r = el("rect", { x: w[0] + 10, y: w[1] + 10, width: w[2] - 20, height: w[3] - 20, class: "win sel", opacity: 0 }, g);
+        setTimeout(() => {
+          if (current !== 3) return;
+          r.setAttribute("opacity", 1);
+          if (!w[4]) setTimeout(() => r.setAttribute("class", "win"), 700);
+        }, 90 * i);
+        if (w[4]) r.onclick = () => pick(r, w);
+        if (w[0] === ex.x0 && w[1] === ex.y0) setTimeout(() => current === 3 && pick(r, w), 90 * n + 300);
+      });
+    },
+  },
+  {
+    nav: "Detección", kicker: "DETECCIÓN",
+    title: "Encontrar cada desprendimiento",
+    lead: "Una red neuronal marca el centro de cada desprendimiento de pintura y le asigna una confianza. Vos elegís cuán segura tiene que estar.",
+    hint: "Mové el umbral o tocá un punto para ampliarlo",
+    render() {
+      stage.dataset.view = "photo";
+      let thr = D.deteccion.umbral, manual = false, layer, man, zoom = null;
+      const ex = D.recortes.ejemplo;
+      const loupe = () => {
+        const b = zoom ? zoom.box : [ex.x0, ex.y0, ex.w, ex.h];
+        const n = D.deteccion.centros.filter(([x, y, c]) => c >= thr && x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]).length;
+        showInset(b, `<span>${zoom ? zoom.title : "ZOOM · 1024 × 1024 px"}</span><b>${n} PUNTOS</b>`,
+          (s) => { drawCenters(s, thr, 12); if (manual) drawManual(s, 22); });
+      };
+      const redraw = () => {
+        layer?.remove();
+        layer = drawCenters(photo, thr);
+        layer.onclick = (e) => {
+          const i = e.target.dataset.i;
+          if (i == null) return;
+          const [x, y, c] = D.deteccion.centros[i];
+          layer.querySelectorAll(".focus").forEach((n) => { n.classList.remove("focus"); n.setAttribute("r", 19); });
+          e.target.classList.add("focus");
+          e.target.setAttribute("r", 32);
+          zoom = { box: around(x, y), title: `CONFIANZA ${c.toFixed(2)}` };
+          loupe();
+        };
+        setStats([["Puntos aceptados", fmt(D.deteccion.centros.filter((c) => c[2] >= thr).length), "amber"],
+          ["Marcados a mano", fmt(D.deteccion.manual.length), "pink"]]);
+        loupe();
+      };
+      drawPhoto();
+      el("rect", { x: ex.x0, y: ex.y0, width: ex.w, height: ex.h, class: "frame" }, photo);
+      tag("CENTER-VOTING · RESNET18 + FPN", "left:2rem;top:2rem");
+      redraw();
+      controls.append(
+        slider("Umbral de confianza", { min: 0.4, max: 0.99, step: 0.01, value: thr }, ["0.40 · MÁS PUNTOS", "0.99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
+        toggle("Comparar con lo marcado a mano", false, (on) => {
+          manual = on;
+          if (on) man = drawManual(photo); else man?.remove();
+          loupe();
+        }),
+        html("div", { class: "legend" }, legendHtml([[css("--damage"), "Detectado por el modelo"], [css("--manual"), "Marcado a mano"]])));
+    },
+  },
+  {
+    nav: "3D", kicker: "RECONSTRUCCIÓN 3D",
+    title: "La torre en 3D",
+    lead: "Con todas las fotos, COLMAP calcula desde dónde se sacó cada una y reconstruye la torre como una nube de puntos.",
+    hint: "Arrastrá para girar la torre; pellizcá para acercar",
+    stats: () => [["Puntos de la torre", fmt(D.nube.puntos)], ["Fotos ubicadas", fmt(T.fotos_registradas), "amber"]],
+    render() {
+      const cams = D.camaras.centros;
+      const colors = { 1: css("--tele"), 2: "#B8C4CE", 3: "#B8C4CE", 4: css("--accent") };
+      plot3d([
+        cloudTrace(),
+        { type: "scatter3d", mode: "markers", x: col(cams, 0), y: col(cams, 1), z: col(cams, 2),
+          marker: { size: 3, color: cams.map((c) => colors[c[3]]) },
+          text: cams.map((c) => LENSES[c[3]]), hovertemplate: "%{text}<extra></extra>" },
+      ], { x: 0.95, y: -0.95, z: 0.3 });
+      legendBox([["#B8C4CE", "Gran angular 24 mm"], [css("--tele"), "Tele 70 mm"], [css("--accent"), "Alta resolución"]]);
+      tag(`NUBE DENSA · ${fmt(D.nube.puntos)} PUNTOS`, "left:2.4rem;top:2.4rem");
+    },
+  },
+  {
+    nav: "Fusión", kicker: "FUSIÓN 2D → 3D",
+    title: "Del píxel a la torre",
+    lead: "Juntando la detección con la reconstrucción, cada daño de cada foto se ubica en un lugar exacto de la estructura.",
+    hint: "Tocá un punto amarillo para ver de dónde viene en la foto",
+    render() {
+      const F = D.fusion, c = D.camaras.foto[0];
+      let all = false, howto, legend;
+      const inPhoto = (focus) => showInset([0, 0, W, H], `<span>NUESTRA FOTO</span><b>${F.px.length} CENTROS</b>`, (s) => {
+        F.px.forEach(([x, y], i) => el("circle", { cx: x, cy: y, r: i === focus ? 60 : 30, class: i === focus ? "dot focus" : "dot" }, s));
+      }, "top-left");
+      const draw = () => {
+        const traces = [cloudTrace(all ? 0.55 : 0.4), frustumTrace("#F4F7F8")];
+        if (all) {
+          const pick = (v) => F.danos.filter((_, i) => F.confirmado[i] === v);
+          const single = pick(0), conf = pick(1);
+          traces.push(
+            { type: "scatter3d", mode: "markers", x: col(single, 0), y: col(single, 1), z: col(single, 2),
+              marker: { size: 2.6, color: css("--damage"), opacity: 0.75 }, hoverinfo: "skip" },
+            { type: "scatter3d", mode: "markers", x: col(conf, 0), y: col(conf, 1), z: col(conf, 2),
+              marker: { size: 3.8, color: css("--ok") }, hoverinfo: "skip" });
+        } else {
+          traces.push(
+            { type: "scatter3d", mode: "lines", ...segments(F.xyz.map((p) => [c, p])),
+              line: { color: css("--damage"), width: 1.5 }, opacity: 0.4, hoverinfo: "skip" },
+            { type: "scatter3d", mode: "markers", x: col(F.xyz, 0), y: col(F.xyz, 1), z: col(F.xyz, 2),
+              marker: { size: 3.6, color: css("--damage"), line: { color: "#000", width: 1 } }, hoverinfo: "none" });
+        }
+        plot3d(traces, all ? { x: 1.1, y: -1.1, z: 0.35 } : { x: 1.25, y: -1.25, z: 0.4 }).then(() => {
+          plotEl.removeAllListeners?.("plotly_click");
+          plotEl.on("plotly_click", (ev) => {
+            const p = ev.points[0];
+            if (!all && p.curveNumber === 3) inPhoto(p.pointNumber);
+          });
+        });
+        howto?.remove(); legend?.remove();
+        if (!all) {
+          howto = html("div", { class: "howto" }, [
+            "Cada centro de la foto sale como un rayo desde la cámara.",
+            "Donde el rayo toca la nube de puntos, ahí está el daño.",
+            "Si otras fotos ven el mismo punto, el daño queda confirmado.",
+          ].map((t, i) => `<div><b>0${i + 1}</b>${t}</div>`).join(""));
+          hud.appendChild(howto);
+        }
+        legend = html("div", { class: "legend-box" }, legendHtml(all
+          ? [[css("--ok"), "Confirmado por 2 fotos o más"], [css("--damage"), "Visto en una sola foto"]]
+          : [[css("--damage"), "Daños de nuestra foto"], ["#F4F7F8", "Cámara del dron"]]));
+        hud.appendChild(legend);
+        inset.hidden = all;
+        if (!all) inPhoto();
+      };
+      const seg = html("div", { class: "segmented", role: "group", "aria-label": "Qué mostrar" },
+        '<button aria-pressed="true">Nuestra foto</button><button aria-pressed="false">Toda la torre</button>');
+      const [b1, b2] = seg.querySelectorAll("button");
+      const setView = (v) => { all = v; b1.setAttribute("aria-pressed", String(!v)); b2.setAttribute("aria-pressed", String(v)); draw(); };
+      b1.onclick = () => setView(false);
+      b2.onclick = () => setView(true);
+      const rows = [[`Centros detectados en ${T.fotos} fotos`, T.detecciones], ["Ubicados sobre la torre", T.ubicadas],
+        ["Daños distintos en 3D", T.danos], ["Confirmados por 2 fotos o más", T.confirmados]];
+      controls.append(seg,
+        html("div", { class: "funnel" }, rows.map(([t, v], i) => `<div class="f ${i === 3 ? "last" : ""}">
+          <div><span>${t}</span><b>${fmt(v)}</b></div>
+          <span class="bar" style="width:${(100 * v) / T.detecciones}%;opacity:${[0.45, 0.65, 1, 1][i]}"></span></div>`).join("")),
+        html("a", { class: "link", href: "../artifacts/fusion/T02/visor/index.html", target: "_blank" }, "Abrir el visor completo de daños"));
+      draw();
+    },
+  },
+  {
+    nav: "Resultado", cover: true,
+    render() {
+      const tiles = [[fmt(T.fotos_registradas), "FOTOS DE DRON"], [fmt(D.nube.puntos), "PUNTOS EN LA TORRE 3D"],
+        [fmt(T.detecciones), "CENTROS DETECTADOS"], [fmt(T.ubicadas), "UBICADOS SOBRE LA TORRE"],
+        [fmt(T.danos), "DAÑOS DISTINTOS EN 3D", "amber"], [fmt(T.confirmados), "CONFIRMADOS POR VARIAS FOTOS", "blue"]];
+      cover.innerHTML = `
+        <img src="data/torre_danos.png" alt="Torre en 3D con todos los daños ubicados" style="position:absolute;left:136rem;top:1.6rem;height:82rem">
+        <div class="annot plain" style="left:166rem;top:24rem"><i style="background:var(--ok)"></i>Confirmado<br>por varias fotos</div>
+        <div class="annot plain" style="left:166rem;top:33rem"><i style="background:var(--damage)"></i>Visto en una<br>sola foto</div>
+        <div style="position:absolute;left:5.6rem;top:5.4rem;width:112rem;display:flex;flex-direction:column;gap:3rem">
+          <p class="kicker"><b>RESULTADO</b></p>
+          <h2 style="font-size:8.4rem">De fotos sueltas a un <em>mapa</em> de la torre</h2>
+          <p class="sub" style="font-size:2.5rem;max-width:90rem">En lugar de revisar cientos de fotos a mano, mantenimiento recibe la torre en 3D con cada desprendimiento de pintura ubicado.</p>
+          <dl class="tiles">${tiles.map(([v, t, c]) => `<div class="${c || ""}"><dd>${v}</dd><dt>${t}</dt></div>`).join("")}</dl>
+        </div>
+        <div style="position:absolute;left:5.6rem;right:5.6rem;bottom:3.2rem;height:8rem;display:flex;align-items:center;gap:2.8rem">
+          <div class="qr">[QR]</div>
+          <span style="font-family:var(--mono);font-size:1.3rem;letter-spacing:.1em;color:var(--muted)">UNIVERSIDAD DE SAN ANDRÉS · VISIÓN ARTIFICIAL I308 · 2026</span>
+          <span style="flex:1"></span>
+          <button class="nav primary" id="restart">${RESTART}Volver al inicio</button>
+        </div>`;
+      $("#restart").onclick = () => go(0);
+    },
+  },
+];
+
+/* ---------- navegación ---------- */
+
+let current = -1;
+let idleTimer = null, autoTimer = null;
+
+function setStats(items) {
+  statsEl.innerHTML = items.map(([t, v, cls, small]) =>
+    `<div class="${cls || ""}"><dd class="${small ? "small" : ""}">${v}</dd><dt>${t}</dt></div>`).join("");
+}
+
+STEPS.slice(1).forEach((s, k) => {
+  const b = html("button", {}, `<span class="n">0${k + 1}</span>${s.nav}`);
+  b.onclick = () => go(k + 1);
+  stepsNav.appendChild(b);
+});
+$(".brand").onclick = () => go(0);
+$(".brand").style.cursor = "pointer";
+
+/* ---------- transición entre pasos ----------
+   Sale: la escena se corre y se apaga, el texto sube y se desvanece.
+   Entra: la escena llega desde el lado del avance y el texto aparece en cascada. */
+
+const REDUCE = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const EASE_OUT = "cubic-bezier(.16,.84,.3,1)";
+let goToken = 0;
+const panelParts = () => [...document.querySelector(".panel").children].filter((e) => e.childNodes.length);
+const stopAnims = (els) => els.forEach((e) => e.getAnimations().forEach((a) => a.cancel()));
+
+async function go(i) {
+  i = Math.max(0, Math.min(STEPS.length - 1, i));
+  if (i === current) return;
+  const first = current < 0, dir = first ? 1 : Math.sign(i - current);
+  current = i;
+  const token = ++goToken;
+  [...stepsNav.children].forEach((b, k) => { b.classList.toggle("on", k + 1 === i); b.classList.toggle("done", k + 1 < i); });
+
+  const moving = [stage, cover, ...panelParts()];
+  stopAnims(moving);
+  if (!first && !REDUCE) {
+    const outs = [stage, cover].map((e) => e.animate(
+      [{ opacity: 1, transform: "none" }, { opacity: 0, transform: `translateX(${-dir * 2.4}rem)` }],
+      { duration: 260, easing: "cubic-bezier(.4,0,1,1)", fill: "forwards" }));
+    panelParts().forEach((e, k) => outs.push(e.animate(
+      [{ opacity: 1, transform: "none" }, { opacity: 0, transform: "translateY(-1.2rem)" }],
+      { duration: 200, delay: 25 * k, easing: "ease-in", fill: "forwards" })));
+    await Promise.all(outs.map((a) => a.finished.catch(() => {})));
+    if (token !== goToken) return;
+  }
+  pendingPlot = null;
+  renderStep(i);
+  stopAnims([stage, cover, ...panelParts()]);
+  if (pendingPlot) {
+    // El primer dibujo 3D bloquea la página: se espera con la escena oculta y recién después entra.
+    const hide = [stage, ...panelParts()];
+    hide.forEach((e) => { e.style.opacity = 0; });
+    await pendingPlot.catch(() => {});
+    hide.forEach((e) => { e.style.opacity = ""; });
+    if (token !== goToken) return;
+  }
+  if (REDUCE) return;
+  const s = STEPS[i];
+  if (s.cover) {
+    [...cover.children].forEach((e, k) => e.animate(
+      [{ opacity: 0, transform: "translateY(3rem)", filter: "blur(6px)" }, { opacity: 1, transform: "none", filter: "blur(0)" }],
+      { duration: 850, delay: 90 * k, easing: EASE_OUT, fill: "backwards" }));
+  } else {
+    stage.animate(
+      [{ opacity: 0, transform: `translateX(${dir * 4}rem) scale(1.015)` }, { opacity: 1, transform: "none" }],
+      { duration: 750, easing: EASE_OUT });
+    panelParts().forEach((e, k) => e.animate(
+      [{ opacity: 0, transform: "translateY(2.4rem)" }, { opacity: 1, transform: "none" }],
+      { duration: 620, delay: 120 + 70 * k, easing: EASE_OUT, fill: "backwards" }));
+  }
+}
+
+function renderStep(i) {
+  const s = STEPS[i];
+  stepCleanup?.();
+  stepCleanup = null;
+  app.dataset.mode = s.cover ? "cover" : "step";
+  app.dataset.step = i;
+  hud.innerHTML = "";
+  controls.innerHTML = "";
+  inset.hidden = true;
+  photo.onpointerdown = photo.onpointermove = photo.onpointerup = null;
+  photo.style.cursor = "";
+  if (!s.cover) {
+    $("#kicker").innerHTML = `<b>${s.kicker}</b>`;
+    $("#title").textContent = s.title;
+    $("#lead").textContent = s.lead;
+    $("#hint").innerHTML = s.hint ? `${HAND}${s.hint}` : "";
+    setStats(typeof s.stats === "function" ? s.stats() : []);
+    const next = STEPS[i + 1].nav;
+    $("#next").innerHTML = `Siguiente: ${next === "3D" ? "la torre en 3D" : next}${ARROW}`;
+  }
+  s.render();
+}
+
+$("#prev").onclick = () => go(current - 1);
+$("#next").onclick = () => go(current + 1);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") go(current + 1);
+  if (e.key === "ArrowLeft") go(current - 1);
+});
+
+/* ---------- modo vidriera ---------- */
+
+function stopAuto() { clearInterval(autoTimer); autoTimer = null; }
+function startAuto() {
+  autoTimer = setInterval(() => go((current + 1) % STEPS.length), AUTO_MS);
+  go(0);
+}
+function poke() {
+  if (autoTimer) stopAuto();
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(startAuto, IDLE_MS);
+}
+["pointerdown", "keydown", "wheel"].forEach((ev) => document.addEventListener(ev, poke, { capture: true }));
+
+go(0);
+poke();
+// La escena 3D se crea una vez, oculta, mientras se ve la portada: así entrar al 3D es inmediato.
+setTimeout(() => { if (stage.dataset.view !== "plot") drawPlot([cloudTrace()], { x: 0.95, y: -0.95, z: 0.3 }); }, 400);
