@@ -19,7 +19,6 @@ const T = D.totales;
 photo.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
 const ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-const HAND = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V12m0-1a1.5 1.5 0 0 1 3 0v3.5A6.5 6.5 0 0 1 11.5 21h-1a6 6 0 0 1-4.6-2.2L3.5 15.6a1.6 1.6 0 0 1 2.4-2.1L9 16" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const RESTART = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v4h4" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
 function el(tag, attrs = {}, parent) {
@@ -39,8 +38,9 @@ function html(tag, attrs = {}, inner = "") {
 
 function drawPhoto(svg = photo) {
   svg.innerHTML = "";
-  el("image", { href: D.foto.src, x: 0, y: 0, width: W, height: H }, svg);
-  return svg;
+  const layer = svg === photo ? el("g", { class: "photo-base" }, svg) : svg;
+  el("image", { href: D.foto.src, x: 0, y: 0, width: W, height: H }, layer);
+  return layer;
 }
 function drawCenters(svg, thr, r = 19) {
   const g = el("g", {}, svg);
@@ -131,7 +131,7 @@ function drawPlot(traces, eye) {
     scene: { aspectmode: "data", bgcolor: "rgba(0,0,0,0)", dragmode: "orbit",
       xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
       camera: { eye, center: { x: 0, y: 0, z: -0.1 } } },
-    hoverlabel: { font: { family: css("--font") } },
+    hoverlabel: { font: { family: css("--font"), size: 16 } },
   };
   pendingPlot = Plotly.react(plotEl, traces, layout, { displayModeBar: false, responsive: true, plotGlPixelRatio: Math.max(2, devicePixelRatio) })
     .then(() => Plotly.Plots.resize(plotEl));
@@ -145,7 +145,7 @@ let pendingPlot = null;
 
 /* overlays: grupos de puntos dibujados encima de la nube, cada uno {pts, color, r, bounds}.
    bounds: el encuadre los incluye (p. ej. las cámaras alrededor de la torre). */
-function turntable(canvas, overlays = [], secondsPerTurn = 26) {
+function turntable(canvas, overlays = [], secondsPerTurn = 32) {
   const P = D.nube.xyz, C = D.nube.rgb, N = P.length;
   let x0 = 0, y0 = 0;
   for (const [x, y] of P) { x0 += x; y0 += y; }
@@ -160,15 +160,17 @@ function turntable(canvas, overlays = [], secondsPerTurn = 26) {
   const ctx = canvas.getContext("2d");
   let w = 0, h = 0, img, zbuf, raf = 0;
   const t0 = performance.now();
+  const observer = REDUCE ? new ResizeObserver(() => frame(t0)) : null;
 
   function frame(now) {
     const dpr = Math.max(1, devicePixelRatio);
     const W2 = Math.round(canvas.clientWidth * dpr), H2 = Math.round(canvas.clientHeight * dpr);
+    if (!W2 || !H2) return;
     if (W2 !== w || H2 !== h) {
       w = canvas.width = W2; h = canvas.height = H2;
       img = ctx.createImageData(w, h); zbuf = new Float32Array(w * h);
     }
-    const a = ((now - t0) / 1000) * (2 * Math.PI / secondsPerTurn), ca = Math.cos(a), sa = Math.sin(a);
+    const a = ((REDUCE ? 0 : now - t0) / 1000) * (2 * Math.PI / secondsPerTurn), ca = Math.cos(a), sa = Math.sin(a);
     const scale = Math.min((w * 0.96) / (2 * R), (h * 0.95) / ((zmax - zmin) * ce + 2 * R * se));
     const cx = w / 2, cy = h / 2, px = Math.max(1, Math.round(1.3 * dpr));
     const buf = img.data;
@@ -210,10 +212,11 @@ function turntable(canvas, overlays = [], secondsPerTurn = 26) {
       }
       ctx.fill();
     }
-    raf = requestAnimationFrame(frame);
+    if (!REDUCE) raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
-  return () => cancelAnimationFrame(raf);
+  observer?.observe(canvas);
+  return () => { cancelAnimationFrame(raf); observer?.disconnect(); };
 }
 let stepCleanup = null;
 
@@ -224,27 +227,32 @@ const STEPS = [
     nav: "Inicio", cover: true,
     render() {
       cover.innerHTML = `
-        <div style="position:absolute;left:7.2rem;top:10rem;width:104rem;display:flex;flex-direction:column;gap:3.6rem">
-          <p class="mono">TRABAJO FINAL · VISIÓN ARTIFICIAL</p>
-          <h2 style="font-size:11.6rem">¿Dónde le falta <em>pintura</em> a la torre?</h2>
-          <p class="sub">Seguí una foto de dron desde el vuelo hasta un mapa 3D con cada desprendimiento de pintura de la estructura.</p>
-          <div style="display:flex;align-items:center;gap:2.8rem;margin-top:.8rem">
+        <div class="hero">
+          <div class="hero-copy">
+            <p class="eyebrow">Trabajo final <span>/</span> Visión artificial</p>
+            <h1>Inspección de torres <em>con drones.</em></h1>
+            <p class="intro">Seguí una foto de dron desde el vuelo hasta el mapa 3D con cada desprendimiento de pintura de la estructura.</p>
             <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
           </div>
-        </div>
-        <dl class="big-stats" style="position:absolute;left:7.2rem;bottom:7.2rem;width:104rem">
-          <div><dd>${fmt(T.fotos_registradas)}</dd><dt>FOTOS DE DRON</dt></div>
-          <div><dd>${fmt(D.nube.puntos)}</dd><dt>PUNTOS EN LA TORRE 3D</dt></div>
-          <div class="hl"><dd>${fmt(T.danos)}</dd><dt>DAÑOS UBICADOS</dt></div>
-        </dl>
-        <canvas id="turn" role="img" aria-label="Nube 3D de la torre girando, con las posiciones de las cámaras del dron alrededor" style="position:absolute;left:104rem;top:0;width:62rem;height:98.4rem"></canvas>
-        <div class="annot plain" style="left:168rem;top:24rem"><i style="background:#B8C4CE"></i>Cada punto es<br>una foto del dron</div>
-        <div class="annot plain" style="left:168rem;top:33rem"><i style="background:var(--tele)"></i>Fotos de cerca<br>con teleobjetivo</div>
-        <div style="position:absolute;left:168rem;top:44rem;font-family:var(--mono);font-size:1.4rem;line-height:1.7;letter-spacing:.08em;color:var(--muted)">NUBE DENSA · COLMAP<br>${fmt(T.fotos_registradas)} FOTOS UBICADAS</div>`;
+          <figure class="tower-orbit">
+            <canvas id="turn" role="img" aria-label="Reconstrucción giratoria de T02 con las posiciones de las cámaras a su alrededor"></canvas>
+            <figcaption>
+              <strong>Cámaras del dron</strong>
+              <span><i style="background:var(--camera)"></i>Gran angular</span>
+              <span><i style="background:var(--tele)"></i>Teleobjetivo</span>
+              <span><i style="background:var(--accent)"></i>Alta resolución</span>
+            </figcaption>
+          </figure>
+          <dl class="summary">
+            <div><dt>Fotos de dron registradas</dt><dd>${fmt(T.fotos_registradas)}</dd></div>
+            <div><dt>Puntos en la reconstrucción</dt><dd>${fmt(D.nube.puntos)}</dd></div>
+            <div><dt>Daños ubicados en 3D</dt><dd>${fmt(T.danos)}</dd></div>
+          </dl>
+        </div>`;
       $("#start").onclick = () => go(1);
       const cams = D.camaras.centros.filter((c) => Math.hypot(c[0], c[1]) < 4.5);
       const lens = (ids, color) => ({ pts: cams.filter((c) => ids.includes(c[3])), color, r: 2.4, bounds: true });
-      stepCleanup = turntable($("#turn"), [lens([2, 3], "#B8C4CE"), lens([1], css("--tele")), lens([4], css("--accent"))]);
+      stepCleanup = turntable($("#turn"), [lens([2, 3], css("--camera")), lens([1], css("--tele")), lens([4], css("--accent"))]);
     },
   },
   {
@@ -266,11 +274,12 @@ const STEPS = [
     hint: "Arrastrá sobre la foto para comparar",
     stats: () => [["De la foto es torre", pct(D.mascara.cobertura), "tower"], ["Se descarta", pct(1 - D.mascara.cobertura)]],
     render() {
-      stage.dataset.view = "photo"; drawPhoto();
+      stage.dataset.view = "photo";
+      const base = drawPhoto();
       const clip = el("clipPath", { id: "cut" }, el("defs", {}, photo));
       const rect = el("rect", { x: 0, y: 0, width: W, height: H }, clip);
-      el("rect", { x: 0, y: 0, width: W, height: H, class: "shade", "clip-path": "url(#cut)" }, photo);
-      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, "clip-path": "url(#cut)" }, photo);
+      el("rect", { x: 0, y: 0, width: W, height: H, class: "shade", "clip-path": "url(#cut)" }, base);
+      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, "clip-path": "url(#cut)" }, base);
       const line = el("line", { y1: 0, y2: H, class: "divider" }, photo);
       tag("FOTO ORIGINAL", "left:2rem;top:2rem");
       tag("MÁSCARA · TORRE DEL FRENTE", "right:2rem;top:2rem", "tower");
@@ -310,8 +319,9 @@ const STEPS = [
         ["Solapamiento", `${D.recortes.ventana - D.recortes.paso}<small style="font-size:.5em;color:var(--muted)"> px</small>`]];
     },
     render() {
-      stage.dataset.view = "photo"; drawPhoto();
-      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, opacity: 0.3 }, photo);
+      stage.dataset.view = "photo";
+      const base = drawPhoto();
+      el("image", { href: D.mascara.src, x: 0, y: 0, width: W, height: H, opacity: 0.3 }, base);
       tag(`VENTANAS DE ${D.recortes.ventana} px · PASO ${D.recortes.paso} px`, "left:2rem;top:2rem");
       const g = el("g", {}, photo);
       const pick = (r, w) => {
@@ -360,7 +370,7 @@ const STEPS = [
           zoom = { box: around(x, y), title: `CONFIANZA ${c.toFixed(2)}` };
           loupe();
         };
-        setStats([["Puntos aceptados", fmt(D.deteccion.centros.filter((c) => c[2] >= thr).length), "amber"],
+        setStats([["Puntos aceptados", fmt(D.deteccion.centros.filter((c) => c[2] >= thr).length), "damage"],
           ["Marcados a mano", fmt(D.deteccion.manual.length), "pink"]]);
         loupe();
       };
@@ -386,14 +396,14 @@ const STEPS = [
     stats: () => [["Puntos de la torre", fmt(D.nube.puntos)], ["Fotos ubicadas", fmt(T.fotos_registradas), "amber"]],
     render() {
       const cams = D.camaras.centros;
-      const colors = { 1: css("--tele"), 2: "#B8C4CE", 3: "#B8C4CE", 4: css("--accent") };
+      const colors = { 1: css("--tele"), 2: css("--camera"), 3: css("--camera"), 4: css("--accent") };
       plot3d([
         cloudTrace(),
         { type: "scatter3d", mode: "markers", x: col(cams, 0), y: col(cams, 1), z: col(cams, 2),
           marker: { size: 3, color: cams.map((c) => colors[c[3]]) },
           text: cams.map((c) => LENSES[c[3]]), hovertemplate: "%{text}<extra></extra>" },
       ], { x: 0.95, y: -0.95, z: 0.3 });
-      legendBox([["#B8C4CE", "Gran angular 24 mm"], [css("--tele"), "Tele 70 mm"], [css("--accent"), "Alta resolución"]]);
+      legendBox([[css("--camera"), "Gran angular 24 mm"], [css("--tele"), "Tele 70 mm"], [css("--accent"), "Alta resolución"]]);
       tag(`NUBE DENSA · ${fmt(D.nube.puntos)} PUNTOS`, "left:2.4rem;top:2.4rem");
     },
   },
@@ -409,7 +419,7 @@ const STEPS = [
         F.px.forEach(([x, y], i) => el("circle", { cx: x, cy: y, r: i === focus ? 60 : 30, class: i === focus ? "dot focus" : "dot" }, s));
       }, "top-left");
       const draw = () => {
-        const traces = [cloudTrace(all ? 0.55 : 0.4), frustumTrace("#F4F7F8")];
+        const traces = [cloudTrace(all ? 0.55 : 0.4), frustumTrace(css("--frustum"))];
         if (all) {
           const pick = (v) => F.danos.filter((_, i) => F.confirmado[i] === v);
           const single = pick(0), conf = pick(1);
@@ -443,7 +453,7 @@ const STEPS = [
         }
         legend = html("div", { class: "legend-box" }, legendHtml(all
           ? [[css("--ok"), "Confirmado por 2 fotos o más"], [css("--damage"), "Visto en una sola foto"]]
-          : [[css("--damage"), "Daños de nuestra foto"], ["#F4F7F8", "Cámara del dron"]]));
+          : [[css("--damage"), "Daños de nuestra foto"], [css("--frustum"), "Cámara del dron"]]));
         hud.appendChild(legend);
         inset.hidden = all;
         if (!all) inPhoto();
@@ -459,8 +469,10 @@ const STEPS = [
       controls.append(seg,
         html("div", { class: "funnel" }, rows.map(([t, v], i) => `<div class="f ${i === 3 ? "last" : ""}">
           <div><span>${t}</span><b>${fmt(v)}</b></div>
-          <span class="bar" style="width:${(100 * v) / T.detecciones}%;opacity:${[0.45, 0.65, 1, 1][i]}"></span></div>`).join("")),
-        html("a", { class: "link", href: "../artifacts/fusion/T02/visor/index.html", target: "_blank" }, "Abrir el visor completo de daños"));
+          <span class="bar" style="width:${(100 * v) / T.detecciones}%;opacity:${[0.45, 0.65, 1, 1][i]}"></span></div>`).join("")));
+      if (F.visor) {
+        controls.append(html("a", { class: "link", href: F.visor, target: "_blank", rel: "noopener" }, "Abrir el visor completo de daños"));
+      }
       draw();
     },
   },
@@ -471,21 +483,22 @@ const STEPS = [
         [fmt(T.detecciones), "CENTROS DETECTADOS"], [fmt(T.ubicadas), "UBICADOS SOBRE LA TORRE"],
         [fmt(T.danos), "DAÑOS DISTINTOS EN 3D", "amber"], [fmt(T.confirmados), "CONFIRMADOS POR VARIAS FOTOS", "blue"]];
       cover.innerHTML = `
-        <img src="data/torre_danos.png" alt="Torre en 3D con todos los daños ubicados" style="position:absolute;left:136rem;top:1.6rem;height:82rem">
-        <div class="annot plain" style="left:166rem;top:24rem"><i style="background:var(--ok)"></i>Confirmado<br>por varias fotos</div>
-        <div class="annot plain" style="left:166rem;top:33rem"><i style="background:var(--damage)"></i>Visto en una<br>sola foto</div>
-        <div style="position:absolute;left:5.6rem;top:5.4rem;width:112rem;display:flex;flex-direction:column;gap:3rem">
-          <p class="kicker"><b>RESULTADO</b></p>
-          <h2 style="font-size:8.4rem">De fotos sueltas a un <em>mapa</em> de la torre</h2>
-          <p class="sub" style="font-size:2.5rem;max-width:90rem">En lugar de revisar cientos de fotos a mano, mantenimiento recibe la torre en 3D con cada desprendimiento de pintura ubicado.</p>
-          <dl class="tiles">${tiles.map(([v, t, c]) => `<div class="${c || ""}"><dd>${v}</dd><dt>${t}</dt></div>`).join("")}</dl>
+        <div class="result">
+          <div class="result-copy">
+            <p class="kicker">Resultado</p>
+            <h1>De fotos sueltas a un <em>mapa</em> de la torre</h1>
+            <p class="intro">En lugar de revisar cientos de fotos a mano, mantenimiento recibe la torre en 3D con cada desprendimiento de pintura ubicado.</p>
+            <dl class="tiles">${tiles.map(([v, t, c]) => `<div class="${c || ""}"><dt>${t}</dt><dd>${v}</dd></div>`).join("")}</dl>
+          </div>
+          <figure class="result-plate">
+            <img src="data/torre_danos.png" alt="Torre en 3D con todos los daños ubicados">
+            <figcaption class="legend">${legendHtml([[css("--ok"), "Confirmado por varias fotos"], [css("--damage"), "Visto en una sola foto"]])}</figcaption>
+          </figure>
         </div>
-        <div style="position:absolute;left:5.6rem;right:5.6rem;bottom:3.2rem;height:8rem;display:flex;align-items:center;gap:2.8rem">
-          <div class="qr">[QR]</div>
-          <span style="font-family:var(--mono);font-size:1.3rem;letter-spacing:.1em;color:var(--muted)">UNIVERSIDAD DE SAN ANDRÉS · VISIÓN ARTIFICIAL I308 · 2026</span>
-          <span style="flex:1"></span>
+        <footer class="result-footer">
+          <p class="credit">Universidad de San Andrés · Visión Artificial I308 · 2026</p>
           <button class="nav primary" id="restart">${RESTART}Volver al inicio</button>
-        </div>`;
+        </footer>`;
       $("#restart").onclick = () => go(0);
     },
   },
@@ -507,7 +520,7 @@ STEPS.slice(1).forEach((s, k) => {
   stepsNav.appendChild(b);
 });
 $(".brand").onclick = () => go(0);
-$(".brand").style.cursor = "pointer";
+
 
 /* ---------- transición entre pasos ----------
    Sale: la escena se corre y se apaga, el texto sube y se desvanece.
@@ -525,7 +538,7 @@ async function go(i) {
   const first = current < 0, dir = first ? 1 : Math.sign(i - current);
   current = i;
   const token = ++goToken;
-  [...stepsNav.children].forEach((b, k) => { b.classList.toggle("on", k + 1 === i); b.classList.toggle("done", k + 1 < i); });
+  [...stepsNav.children].forEach((b, k) => { b.setAttribute("aria-current", k + 1 === i ? "step" : "false"); b.classList.toggle("on", k + 1 === i); b.classList.toggle("done", k + 1 < i); });
 
   const moving = [stage, cover, ...panelParts()];
   stopAnims(moving);
@@ -572,19 +585,26 @@ function renderStep(i) {
   stepCleanup = null;
   app.dataset.mode = s.cover ? "cover" : "step";
   app.dataset.step = i;
+  if (matchMedia("(max-width: 850px)").matches) {
+    window.scrollTo(0, 0);
+    const active = stepsNav.children[Math.max(0, i - 1)];
+    stepsNav.scrollLeft = active.offsetLeft - stepsNav.offsetLeft - stepsNav.clientWidth / 2 + active.offsetWidth / 2;
+  }
   hud.innerHTML = "";
   controls.innerHTML = "";
   inset.hidden = true;
   photo.onpointerdown = photo.onpointermove = photo.onpointerup = null;
   photo.style.cursor = "";
   if (!s.cover) {
-    $("#kicker").innerHTML = `<b>${s.kicker}</b>`;
+    $("#kicker").innerHTML = `<span>0${i} / 0${STEPS.length - 1}</span> ${s.kicker}`;
+    $("#progress").value = i;
+    $("#progress").max = STEPS.length - 1;
     $("#title").textContent = s.title;
     $("#lead").textContent = s.lead;
-    $("#hint").innerHTML = s.hint ? `${HAND}${s.hint}` : "";
+    $("#hint").textContent = s.hint || "";
     setStats(typeof s.stats === "function" ? s.stats() : []);
     const next = STEPS[i + 1].nav;
-    $("#next").innerHTML = `Siguiente: ${next === "3D" ? "la torre en 3D" : next}${ARROW}`;
+    $("#next").innerHTML = `${next === "3D" ? "Reconstrucción 3D" : next}${ARROW}`;
   }
   s.render();
 }
@@ -592,6 +612,7 @@ function renderStep(i) {
 $("#prev").onclick = () => go(current - 1);
 $("#next").onclick = () => go(current + 1);
 document.addEventListener("keydown", (e) => {
+  if (e.target.closest("select, input")) return;
   if (e.key === "ArrowRight") go(current + 1);
   if (e.key === "ArrowLeft") go(current - 1);
 });
@@ -610,7 +631,21 @@ function poke() {
 }
 ["pointerdown", "keydown", "wheel"].forEach((ev) => document.addEventListener(ev, poke, { capture: true }));
 
+const palette = $("#palette");
+const pageUrl = new URL(location.href);
+const requestedPalette = pageUrl.searchParams.get("paleta");
+if ([...palette.options].some((option) => option.value === requestedPalette)) {
+  palette.value = requestedPalette;
+}
+document.documentElement.dataset.palette = palette.value;
+palette.onchange = () => {
+  document.documentElement.dataset.palette = palette.value;
+  if (palette.value === "original") pageUrl.searchParams.delete("paleta");
+  else pageUrl.searchParams.set("paleta", palette.value);
+  // Algunos navegadores restringen replaceState al abrir el HTML como archivo local.
+  try { history.replaceState(null, "", pageUrl); } catch {}
+  renderStep(current);
+};
+
 go(0);
 poke();
-// La escena 3D se crea una vez, oculta, mientras se ve la portada: así entrar al 3D es inmediato.
-setTimeout(() => { if (stage.dataset.view !== "plot") drawPlot([cloudTrace()], { x: 0.95, y: -0.95, z: 0.3 }); }, 400);

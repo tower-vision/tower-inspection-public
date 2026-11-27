@@ -192,6 +192,9 @@ def main(photo: str) -> None:
                      detecciones=len(all_det), ubicadas=int((hits.status == "ok").sum()),
                      danos=len(dam), confirmados=int(dam.confirmado.sum())),
     )
+    viewer = FUSION / "visor/index.html"
+    if viewer.is_file():
+        data["fusion"]["visor"] = "../" + viewer.relative_to(ROOT).as_posix()
     (DATA / "data.js").write_text("window.DATA = " + json.dumps(data, separators=(",", ":")) + ";\n",
                                   encoding="utf-8")
     shutil.copy(Path(plotly.__file__).parent / "package_data/plotly.min.js", OUT / "vendor/plotly.min.js")

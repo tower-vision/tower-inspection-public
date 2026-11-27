@@ -1,26 +1,36 @@
 <!doctype html>
-<html lang="es">
+<html lang="es-AR">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Desprendimiento de pintura</title>
-<link rel="stylesheet" href="style.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Tower Vision · Inspección de torres con drones</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="app" id="app">
+<main class="app" id="app">
   <header class="top">
-    <div class="brand">
-      <svg viewBox="0 0 34 34" aria-hidden="true"><path d="M17 3 L9 31 M17 3 L25 31 M11.5 22 L22.5 22 M13.5 14 L20.5 14 M11.5 22 L20.5 14 M22.5 22 L13.5 14" stroke="#ECF0F3" stroke-width="2" fill="none" stroke-linecap="round"/><circle cx="21" cy="18" r="3.5" fill="#FFC233"/></svg>
-      Inspección de torres
+    <button class="brand" type="button" aria-label="Tower Vision, volver al inicio">
+      <img src="logo.svg" width="112" height="78" alt="">
+      <span>Tower<span class="brand-light">Vision</span></span>
+    </button>
+    <nav class="steps" id="steps" aria-label="Etapas de inspección"></nav>
+    <div class="chip-wrap">
+      <select id="palette" aria-label="Color de acento">
+        <option value="original">Petróleo</option>
+        <option value="acero">Acero</option>
+        <option value="grafito">Cobre</option>
+        <option value="caliza">Oliva</option>
+      </select>
+      <span class="chip">Torre T02</span>
     </div>
-    <nav class="steps" id="steps" aria-label="Pasos del proceso"></nav>
-    <div class="chip-wrap"><span class="chip">TORRE T02</span></div>
   </header>
 
-  <section class="cover grid-bg" id="cover"></section>
+  <section class="cover" id="cover" aria-label="Presentación"></section>
 
-  <section class="stage" id="stage">
-    <svg id="photo" class="photo" preserveAspectRatio="xMidYMid meet"></svg>
+  <section class="stage" id="stage" aria-label="Vista de la inspección">
+    <svg id="photo" class="photo" preserveAspectRatio="xMidYMid meet" aria-label="Fotografía de la torre T02"></svg>
     <div id="plot" class="plot"></div>
     <div id="hud" class="hud"></div>
     <figure id="inset" class="inset" hidden>
@@ -29,25 +39,23 @@
     </figure>
   </section>
 
-  <aside class="panel">
+  <section class="panel" aria-labelledby="title">
     <p class="kicker" id="kicker"></p>
     <h1 id="title"></h1>
     <p class="lead" id="lead"></p>
     <div class="controls" id="controls"></div>
     <dl class="stats" id="stats"></dl>
     <p class="hint" id="hint"></p>
-  </aside>
+  </section>
 
   <footer class="bottom">
     <button class="nav" id="prev" aria-label="Paso anterior">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6" stroke="currentColor" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Anterior
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>Anterior
     </button>
-    <span style="flex:1"></span>
+    <progress id="progress" value="1" max="7" aria-label="Avance del recorrido"></progress>
     <button class="nav primary" id="next"></button>
   </footer>
-
-</div>
-
+</main>
 <script src="vendor/plotly.min.js"></script>
 <script src="data/data.js"></script>
 <script src="app.js"></script>
