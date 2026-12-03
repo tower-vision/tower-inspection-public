@@ -3,15 +3,16 @@
 from collections import Counter
 from pathlib import Path
 
+import albumentations as A
 import numpy as np
 import torch
 from PIL import Image
 from torch import Tensor
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
-from torchvision.transforms import ColorJitter
 
 from src.preprocessing.center_detection import load_center_samples, load_center_split
+from src.utils.augmentations import build_albumentations
 
 from .center_voting_detector import _image_tensor
 
@@ -26,13 +27,35 @@ class CenterDataset(Dataset):
         stride: int,
         fliplr: float = 0,
         color_jitter: float = 0,
+        *,
+        augmentations: dict[str, dict] | None = None,
     ) -> None:
         self.samples = samples
         self.imgsz = imgsz
         self.stride = stride
-        self.fliplr = fliplr
-        jitter_range = (1 - color_jitter, 1 + color_jitter)
-        self.color_jitter = ColorJitter(brightness=jitter_range, contrast=jitter_range)
+        
+        if augmentations is None:
+            # Compatibilidad con recetas anteriores al bloque augmentations.
+            augmentations = {}
+            if fliplr:
+                augmentations["HorizontalFlip"] = {"p": fliplr}
+            if color_jitter:
+                augmentations["ColorJitter"] = {
+                    "brightness": color_jitter,
+                    "contrast": color_jitter,
+                    "saturation": 0,
+                    "hue": 0,
+                    "p": 1,
+                }
+        self.augmentation = (
+            A.Compose(
+                build_albumentations(augmentations),
+                keypoint_params=A.KeypointParams(format="xy", remove_invisible=True),
+            )
+            if augmentations
+            else None
+        )
+        self.augmentation_seed: int | None = None
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -40,15 +63,21 @@ class CenterDataset(Dataset):
     def __getitem__(self, index: int) -> tuple[Tensor, Tensor, Tensor, Tensor]:
         path, points = self.samples[index]
         with Image.open(path) as source:
-            width, height = source.size
             image = source.convert("RGB")
 
-        if self.fliplr and torch.rand(()).item() < self.fliplr:
-            image = image.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-            points = points.copy()
-            points[:, 0] = (width - 1 - points[:, 0]).clip(min=0)
+        if self.augmentation is not None:
+            # Cada worker usa su propia secuencia, reproducible con la semilla de Torch.
+            seed = torch.initial_seed()
+            if seed != self.augmentation_seed:
+                self.augmentation.set_random_seed(seed)
+                self.augmentation_seed = seed
+            augmented = self.augmentation(image=np.asarray(image), keypoints=points)
+            image = Image.fromarray(augmented["image"])
+            points = augmented["keypoints"]
 
-        inputs = _image_tensor(self.color_jitter(image), self.imgsz)
+        # El resize mueve los centros a la escala de entrada antes de armar los votos.
+        width, height = image.size
+        inputs = _image_tensor(image, self.imgsz)
         input_height, input_width = inputs.shape[-2:]
         points = points * (input_width / width, input_height / height)
         valid, positive, offsets = self._targets(points, input_height, input_width)
@@ -99,6 +128,7 @@ class CenterDataModule:
         workers: int = 0,
         fliplr: float = 0,
         color_jitter: float = 0,
+        augmentations: dict[str, dict] | None = None,
         synthetic_data: Path | str | None = None,
         validation: bool = True,
         balance_towers: bool = True,
@@ -121,11 +151,14 @@ class CenterDataModule:
             [(path, points) for path, points, _ in train_samples],
             imgsz,
             stride,
-            fliplr,
-            color_jitter,
+            fliplr=fliplr,
+            color_jitter=color_jitter,
+            augmentations=augmentations,
         )
         self.val_dataset = (
-            CenterDataset(val_samples, imgsz, stride) if val_samples is not None else None
+            CenterDataset(val_samples, imgsz, stride)
+            if val_samples is not None
+            else None
         )
         self.batch_size = batch_size
         self.workers = workers

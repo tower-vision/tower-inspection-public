@@ -21,7 +21,7 @@ cos_lr: true
 warmup_epochs: 0.0
 warmup_bias_lr: 0.0
 
-# Aumento común: solo flip horizontal con probabilidad 0.5.
+# Las transformaciones aleatorias de esta receta viven en augmentations.
 hsv_h: 0.0
 hsv_s: 0.0
 hsv_v: 0.0
@@ -31,11 +31,33 @@ scale: 0.0
 shear: 0.0
 perspective: 0.0
 flipud: 0.0
-fliplr: 0.5
+fliplr: 0.0
 mosaic: 0.0
 close_mosaic: 0
 mixup: 0.0
+cutmix: 0.0
 copy_paste: 0.0
+bgr: 0.0
+
+# Geometría de imagen y polígonos, luego iluminación y desenfoque de la imagen.
+augmentations:
+  HorizontalFlip:
+    p: 0.5
+  Affine:
+    rotate: [-5, 5]
+    translate_percent: [-0.03, 0.03]
+    scale: [0.95, 1.05]
+    keep_ratio: true
+    fill: [114, 114, 114]
+    p: 0.4
+  RandomBrightnessContrast:
+    brightness_limit: 0.15
+    contrast_limit: 0.15
+    p: 0.4
+  GaussianBlur:
+    blur_limit: [3, 5]
+    sigma_limit: [0.3, 1.2]
+    p: 0.15
 
 # Parámetros propios de la cabeza de máscaras de YOLO.
 mask_ratio: 2

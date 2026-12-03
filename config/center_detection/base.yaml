@@ -21,9 +21,25 @@ min_lr_ratio: 0.05
 grad_clip: 5.0
 focal_gamma: 2.0
 offset_weight: 1.5
-fliplr: 0.0
-color_jitter: 0.0
 seed: 42
+
+# Primero se mueven imagen y centros. Después se modifica solo la imagen.
+augmentations:
+  Affine:
+    rotate: [-5, 5]
+    translate_percent: [-0.03, 0.03]
+    fill: [114, 114, 114]
+    p: 0.5
+  ColorJitter:
+    brightness: 0.15
+    contrast: 0.15
+    saturation: 0.10
+    hue: 0.02
+    p: 0.5
+  GaussianBlur:
+    blur_limit: [3, 5]
+    sigma_limit: [0.3, 1.2]
+    p: 0.2
 
 # Radios en píxeles a escala original.
 validation: true

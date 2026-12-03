@@ -34,6 +34,11 @@ class YOLOSegmenter(BaseSegmenter):
         Returns:
             Path: Ruta al mejor checkpoint del entrenamiento.
         """
+        config = config.copy()
+        if isinstance(config.get("augmentations"), dict):
+            from src.utils.augmentations import build_albumentations
+
+            config["augmentations"] = build_albumentations(config["augmentations"])
         self.model.train(**config, device=device)
         return Path(self.model.trainer.best)
 

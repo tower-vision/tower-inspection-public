@@ -27,10 +27,27 @@ lr_scheduler_kwargs:
   min_factor: 0.01
 warmup_epochs: 0.0
 
-# Torchvision nativo: flip horizontal 0.5, sin crop ni escalas aleatorias.
-augmentation_backend: torchvision
-aug_config: null
+# Resolución de entrada fija. La geometría afecta imagen y máscaras.
 scale_jitter: false
+augmentation_backend: albumentations
+aug_config:
+  HorizontalFlip:
+    p: 0.5
+  Affine:
+    rotate: [-5, 5]
+    translate_percent: [-0.03, 0.03]
+    scale: [0.95, 1.05]
+    keep_ratio: true
+    fill: [114, 114, 114]
+    p: 0.4
+  RandomBrightnessContrast:
+    brightness_limit: 0.15
+    contrast_limit: 0.15
+    p: 0.4
+  GaussianBlur:
+    blur_limit: [3, 5]
+    sigma_limit: [0.3, 1.2]
+    p: 0.15
 
 seed: 42
 num_workers: 4
