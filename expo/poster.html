@@ -583,20 +583,19 @@
             <div class="dataset">
               <h3>Datos y evaluación</h3>
               <dl class="dataset-total">
-                <div><dd>824</dd><dt>imágenes, en su mayoría de 12–50 MP</dt></div>
-                <div><dd>6</dd><dt>torres de telecomunicaciones</dt></div>
+                <div><dd>608</dd><dt>imágenes, en su mayoría de 12–50 MP</dt></div>
+                <div><dd>4</dd><dt>torres de telecomunicaciones</dt></div>
               </dl>
               <table class="splits">
                 <caption class="sr-only">Partición del inventario por torre</caption>
                 <thead><tr><th scope="col">Partición</th><th scope="col">Torres</th><th scope="col">Imágenes</th></tr></thead>
                 <tbody>
-                  <tr><th scope="row">Entrenamiento</th><td>T01, T03, T04</td><td>431</td></tr>
-                  <tr><th scope="row">Validación</th><td>T05</td><td>22</td></tr>
-                  <tr class="held-out"><th scope="row">Test</th><td>T02</td><td>169</td></tr>
-                  <tr><th scope="row">Excluida</th><td>T06</td><td>202</td></tr>
+                  <tr><th scope="row">Entrenamiento</th><td>T04</td><td>361</td></tr>
+                  <tr><th scope="row">Validación</th><td>T01, T05</td><td>80</td></tr>
+                  <tr class="held-out"><th scope="row">Test</th><td>T02</td><td>167</td></tr>
                 </tbody>
               </table>
-              <p class="dataset-note"><strong>80 %</strong> de las cajas tiene un lado equivalente menor a 128 px. Se separan torres completas para evitar compartir vistas entre conjuntos.</p>
+              <p class="dataset-note">T03 (monoposte) y T06 quedan fuera de los experimentos.</p>
             </div>
           </section>
 
@@ -618,7 +617,6 @@
               <div class="comparison"><span>YOLO11M</span><i style="--score:54.33%"></i><b>0,163</b></div></section>
               <dl class="scores" aria-label="Métricas de validación y reconstrucción">
                 <div><dd>0,371</dd><dt>Recall de máscaras<br>YOLO26M · T05</dt></div>
-                <div><dd>&lt; 0,010</dd><dt>mAP50–95 de cajas<br>YOLO y RF-DETR · T05</dt></div>
                 <div><dd>1,15 px</dd><dt>Error medio de reproyección<br>SfM · T02</dt></div>
               </dl>
 

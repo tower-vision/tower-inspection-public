@@ -386,7 +386,7 @@ const STEPS = [
       tag("CENTER-VOTING · RESNET18 + FPN", "left:2rem;top:2rem");
       redraw();
       controls.append(
-        slider("Umbral de confianza", { min: 0.4, max: 0.99, step: 0.01, value: thr }, ["0.40 · MÁS PUNTOS", "0.99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
+        slider("Umbral de confianza", { min: D.deteccion.umbral_minimo ?? 0.4, max: 0.99, step: 0.01, value: thr }, [(D.deteccion.umbral_minimo ?? 0.4).toFixed(2) + " · MÁS PUNTOS", "0.99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
         toggle("Comparar con lo marcado a mano", false, (on) => {
           manual = on;
           if (on) man = drawManual(photo); else man?.remove();

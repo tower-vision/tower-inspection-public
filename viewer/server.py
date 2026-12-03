@@ -4,9 +4,9 @@ Desde la raíz del proyecto, iniciar con::
 
     .venv/bin/python -m viewer.server
 
-Luego abrir http://127.0.0.1:8767 en el navegador. Por defecto, las
+Luego abrir http://127.0.0.1:8768 en el navegador. Por defecto, las
 reconstrucciones se buscan en artifacts/reconstruction. Se puede cambiar
-la carpeta con --root /ruta/a/reconstrucciones y el puerto con --port 8768.
+la carpeta con --root /ruta/a/reconstrucciones y el puerto con --port 8769.
 Para detener el servidor, presionar Ctrl+C.
 """
 
@@ -147,7 +147,7 @@ def make_handler(root: Path) -> type[BaseHTTPRequestHandler]:
 def main() -> None:
     """Inicia el visor en localhost sin dependencias web adicionales."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8767)
+    parser.add_argument("--port", type=int, default=8768)
     parser.add_argument(
         "--root", type=Path, default=ROOT / "artifacts" / "reconstruction"
     )

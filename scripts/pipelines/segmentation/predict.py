@@ -1,16 +1,17 @@
-r"""Predice una imagen y guarda las máscaras dibujadas con YOLO11l por defecto.
+r"""Predice una imagen y guarda las máscaras de estructura con un checkpoint local.
 Desde la raíz:
-    .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg
+    .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg \
+      --weights artifacts/segmentation/yolo11l_seg_1056_seed42/weights/best.pt
 
 Usar otro checkpoint o cambiar la salida:
     .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg \
-      --weights weights/segmentation/yolo26x_seg_1024_seed42/best.pt \
+      --weights artifacts/segmentation/yolo26x_seg_1056_seed42/weights/best.pt \
       --output artifacts/segmentation/predictions --confidence 0.25
 
-Usar RF-DETR-Seg Medium preentrenado:
+Usar un checkpoint de RF-DETR-Seg:
     .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg \
-      --model-name rfdetr-seg --device mps
-Para usar un entrenamiento propio, agregar --weights <checkpoint.pth>.
+      --model-name rfdetr-seg --device mps \
+      --weights artifacts/segmentation/rfdetr_medium_seg_1056_seed42/checkpoint_best_total.pth
 """
 
 import argparse
@@ -33,32 +34,31 @@ def main() -> None:
         "--model-name", choices=("yolo-seg", "rfdetr-seg"), default="yolo-seg"
     )
     parser.add_argument(
-        "--weights", help="Checkpoint local o alias de variante RF-DETR."
+        "--weights", required=True, type=Path, help="Ruta al checkpoint local."
     )
-    parser.add_argument("--output", type=Path,
-                        default=ROOT / "artifacts/segmentation/predictions")
     parser.add_argument(
-        "--imgsz", type=int, help="Resolución: por defecto 1024 en YOLO y 1008 en RF-DETR."
+        "--output", type=Path, default=ROOT / "artifacts/segmentation/predictions"
+    )
+    parser.add_argument(
+        "--imgsz",
+        type=int,
+        default=1056,
+        help="Resolución de entrada (1056 px por defecto).",
     )
     parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
     parser.add_argument("--confidence", type=float, default=0.25)
     args = parser.parse_args()
     if not args.image.is_file():
         parser.error(f"No existe la imagen: {args.image}")
-    is_rfdetr = args.model_name == "rfdetr-seg"
-    weights = args.weights or (
-        "rfdetr-seg-medium"
-        if is_rfdetr
-        else ROOT / "weights/segmentation/yolo11l_seg_1024_seed42/weights/best.pt"
-    )
-    imgsz = args.imgsz if args.imgsz is not None else (1008 if is_rfdetr else 1024)
+    if not args.weights.is_file():
+        parser.error(f"No existe el checkpoint: {args.weights}")
     try:
         output = predict_images(
             model_name=args.model_name,
-            weights=weights,
+            weights=args.weights,
             source_dir=args.image,
             output_dir=args.output,
-            imgsz=imgsz,
+            imgsz=args.imgsz,
             confidence=args.confidence,
             device=args.device,
         )

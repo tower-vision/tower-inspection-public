@@ -1,23 +1,17 @@
-# Rutas relativas a la raíz del proyecto. Salida nueva o vacía.
-metadata_path: data/annotations/detection/metadata.jsonl
-review_path: null # El inventario publicado ya está revisado.
-images_dir: data/raw
+# Máscaras y recortes de Center Voting. Ruta relativa a la raíz del proyecto.
 masks_dir: data/annotations/segmentation/masks # Torre del frente; null = sin filtro.
-output_dir: data/processed/crops_sahi
 
 # SAHI genera las ventanas sobre los píxeles originales. Sin máscara usa toda la grilla.
 # window: null y stride: null = tamaño y solapamiento automáticos según cada foto.
-# La resolución de entrada del detector (imgsz/resolution) se configura por separado.
+# La resolución de entrada del modelo (imgsz) se configura por separado.
 crop:
   window: 1024
   stride: 768
   dilate_px: 16
   min_component_area_px: 100 # Área mínima a resolución original; 0 desactiva el filtro.
 
-# Solo train. Val/test conservan ventanas y etiquetan todo fragmento visible.
+# Solo train. Val/test conservan todas las ventanas y los centros visibles.
 training:
-  min_area_keep: 0.50
-  min_side: 4.0
   add_cover_windows: true
   neg_per_pos: 0.5
   neg_min_empty: 2

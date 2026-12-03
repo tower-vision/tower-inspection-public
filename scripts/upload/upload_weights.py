@@ -6,9 +6,9 @@ Subir todos los resultados de segmentación:
 
 Subir solo los pesos de un experimento a una subcarpeta remota:
     .venv/bin/python scripts/upload/upload_weights.py \
-      --folder artifacts/segmentation/yolo26l_seg_1024_seed42/weights \
+      --folder artifacts/segmentation/yolo26l_seg_1056_seed42/weights \
       --repo-id tower-vision/tower-weights \
-      --path-in-repo segmentation/yolo26l_seg_1024_seed42/weights
+      --path-in-repo segmentation/yolo26l_seg_1056_seed42/weights
 
 Sube todo el contenido conservando subcarpetas. Crea el repo privado si falta;
 actualiza archivos coincidentes. Ver opciones con --help.

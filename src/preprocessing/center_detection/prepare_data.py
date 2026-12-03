@@ -16,9 +16,10 @@ from src.cropping.cropper import DEFAULT_CONFIG
 from src.cropping.labels import TrainingCropConfig
 from src.cropping.structure import load_structure_mask
 from src.data.segmentation import default_masks_dir
-from src.models.center_detection.metadata import load_center_samples
 from src.utils.config import load_config
 from src.utils.images import read_image, write_image
+
+from .split import load_center_samples
 
 
 def _windows(cropper, shape, points, mask, add_cover_windows):

@@ -26,7 +26,7 @@ def evaluate_model(
 
     Returns:
         dict[str, float]: Métricas del modelo. center-voting evalúa por distancia
-            entre puntos y los detectores de cajas y segmentadores por IoU.
+            entre puntos. La segmentación evalúa el solapamiento entre máscaras.
     """
     model = create_model(model_name, weights, device=device)
     return model.evaluate(data=data, split=split, imgsz=imgsz, device=device)

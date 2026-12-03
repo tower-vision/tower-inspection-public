@@ -15,10 +15,10 @@ from torch.nn import functional as F
 from torchvision.models import ResNet18_Weights, resnet18
 from torchvision.transforms.functional import normalize, to_tensor
 
+from src.preprocessing.center_detection import load_center_split
 from src.utils.points import match_points
 
 from .base import BaseCenterDetector, CenterDetection
-from .metadata import load_center_split
 
 
 def _image_tensor(image: Image.Image, imgsz: int | None) -> Tensor:

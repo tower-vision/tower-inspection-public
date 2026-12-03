@@ -1,10 +1,12 @@
-"""Lectura de los manifiestos de detección de centros."""
+"""Empareja las fotos con sus centros según la partición del manifiesto."""
 
 import json
 import re
 from pathlib import Path
 
 import numpy as np
+
+from config.dataset import EXCLUDED_TOWERS
 
 
 def load_center_split(
@@ -14,6 +16,7 @@ def load_center_split(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray]]:
+    """Devuelve los pares de foto y centros de una partición."""
     return [
         (path, points)
         for path, points, _ in load_center_samples(
@@ -29,7 +32,12 @@ def load_center_samples(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray, str | None]]:
-    """Carga rutas de imágenes y centros XY para una partición del JSONL."""
+    """Carga las fotos, los centros XY y las torres de una partición del JSONL.
+
+    Usa el split registrado en el manifiesto y excluye las torres configuradas.
+    Resuelve las rutas respecto de image_root, salvo que se indique images_dir.
+    Rechaza imágenes faltantes o repetidas y centros fuera de sus dimensiones.
+    """
     splits = {"train", "val", "test"}
     if split not in splits:
         raise ValueError("split debe ser train, val o test")
@@ -50,6 +58,20 @@ def load_center_samples(
 
                 root = Path(row["image_root"])
                 file_name = Path(row["file_name"])
+                tower_id = row.get("tower_id")
+                if not tower_id:
+                    # Los manifiestos de recortes anteriores conservan la ruta original.
+                    source = Path(row.get("parent_image") or file_name)
+                    tower_id = next(
+                        (
+                            part for part in reversed(source.parent.parts)
+                            if re.fullmatch(r"T\d+", part)
+                        ),
+                        None,
+                    )
+                if tower_id in EXCLUDED_TOWERS:
+                    continue
+
                 if (
                     root.is_absolute()
                     or file_name.is_absolute()
@@ -87,17 +109,6 @@ def load_center_samples(
             if not image.is_file():
                 raise FileNotFoundError(
                     f"No se encontró la imagen de {location}: {image}"
-                )
-            tower_id = row.get("tower_id")
-            if not tower_id:
-                # Los manifiestos de recortes anteriores conservan la ruta original.
-                source = Path(row.get("parent_image") or file_name)
-                tower_id = next(
-                    (
-                        part for part in reversed(source.parent.parts)
-                        if re.fullmatch(r"T\d+", part)
-                    ),
-                    None,
                 )
             samples[image] = (image, points, tower_id)
 

@@ -1,7 +1,7 @@
 r"""Prepara y entrena los experimentos del YAML, combinándolos con su base.
 Ejecutar desde la raíz; --config es obligatorio:
     .venv/bin/python scripts/pipelines/run_experiments.py \
-      --config config/detection/experiments.yaml --device cpu
+      --config config/center_detection/experiments.yaml --device cpu
     .venv/bin/python scripts/pipelines/run_experiments.py \
       --config config/segmentation/experiments.yaml --device mps
 
@@ -37,19 +37,19 @@ def main() -> None:
         "--config",
         type=Path,
         required=True,
-        help="Archivo experiments.yaml de detección de cajas, centros o segmentación.",
+        help="Archivo experiments.yaml de centros o segmentación.",
     )
     parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
     parser.add_argument(
         "--model-name",
-        choices=("yolo-det", "yolo-seg", "rfdetr-det", "rfdetr-seg", "center-voting"),
+        choices=("center-voting", "yolo-seg", "rfdetr-seg"),
         help="Ejecuta solo esta familia de modelos del YAML.",
     )
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     parser.add_argument(
         "--metadata",
         type=Path,
-        help="Reemplaza el inventario JSONL de cajas o centros.",
+        help="Reemplaza el manifiesto JSONL de centros.",
     )
     parser.add_argument(
         "--masks", type=Path, help="Reemplaza la raíz de máscaras configurada."

@@ -11,8 +11,9 @@ from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision.transforms import ColorJitter
 
+from src.preprocessing.center_detection import load_center_samples, load_center_split
+
 from .center_voting_detector import _image_tensor
-from .metadata import load_center_samples, load_center_split
 
 
 class CenterDataset(Dataset):
