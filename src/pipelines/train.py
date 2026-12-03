@@ -30,5 +30,7 @@ def train(
     if "backbone_mode" in config:
         torch.manual_seed(config.get("seed", 42))
         options["backbone_mode"] = config.pop("backbone_mode")
+    if "gradient_checkpointing" in config:
+        options["gradient_checkpointing"] = config.pop("gradient_checkpointing")
     model = create_model(model_name, weights, device=device, **options)
     return model.train(config, device)

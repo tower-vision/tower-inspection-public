@@ -136,7 +136,7 @@ def load_or_detect(
             [
                 sys.executable,
                 "-m",
-                "src.models.center_detection.inference",
+                "scripts.pipelines.center_detection.inference",
                 "--photos",
                 str(manifest),
                 "--weights",

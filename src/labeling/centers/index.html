@@ -41,7 +41,7 @@
 </main>
 <script>
 if(location.protocol==='file:'){
- document.body.innerHTML='<section style="max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre style="padding:14px;background:#080d12">.venv/bin/python src/labeling/centers/server.py</pre><a style="color:#23cfff" href="http://127.0.0.1:8767">Abrir en http://127.0.0.1:8767</a></section>';
+ document.body.innerHTML='<section style="max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre style="padding:14px;background:#080d12">.venv/bin/python scripts/labeling/centers.py</pre><a style="color:#23cfff" href="http://127.0.0.1:8767">Abrir en http://127.0.0.1:8767</a></section>';
 }else{
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
 const REVIEWERS=['Cata','Patru','Mathi'], pointColor='#ffd23f';

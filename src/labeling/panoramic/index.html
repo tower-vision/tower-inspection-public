@@ -26,7 +26,7 @@
 <script>
 if(location.protocol==='file:'){
  document.body.replaceChildren();const panel=document.createElement('section');panel.style.cssText='max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7';
- const title=document.createElement('h1');title.textContent='Abrí el visor desde el servidor local';const explanation=document.createElement('p');explanation.textContent='Desde la carpeta del proyecto, ejecutá:';const command=document.createElement('pre');command.textContent='.venv/bin/python src/labeling/panoramic/server.py';const link=document.createElement('a');link.href='http://127.0.0.1:8766';link.textContent='Abrir el visor en http://127.0.0.1:8766';link.style.color='#23cfff';panel.append(title,explanation,command,link);document.body.append(panel);
+ const title=document.createElement('h1');title.textContent='Abrí el visor desde el servidor local';const explanation=document.createElement('p');explanation.textContent='Desde la carpeta del proyecto, ejecutá:';const command=document.createElement('pre');command.textContent='.venv/bin/python scripts/labeling/panoramic.py';const link=document.createElement('a');link.href='http://127.0.0.1:8766';link.textContent='Abrir el visor en http://127.0.0.1:8766';link.style.color='#23cfff';panel.append(title,explanation,command,link);document.body.append(panel);
 }else{
 const $=id=>document.getElementById(id);let rows=[],current=null,busy=false;
 function message(text,error=false){$('message').textContent=text;$('message').style.color=error?'#ffb6a5':'#a8d8bf'}

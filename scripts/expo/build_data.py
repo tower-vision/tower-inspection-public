@@ -1,7 +1,7 @@
 """Exporta los datos de la app de la exposición para una foto de T02.
 
 Uso, desde la raíz del proyecto:
-    .venv/bin/python expo/build_data.py [--photo DJI_..._D.JPG]
+    .venv/bin/python scripts/expo/build_data.py [--photo DJI_..._D.JPG]
 
 Escribe ``expo/data/`` (foto, máscara, recorte y ``data.js``) y copia Plotly a
 ``expo/vendor/``. Todo queda precalculado: la app no corre modelos y se abre con
@@ -21,8 +21,9 @@ import pandas as pd
 import plotly
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT))
+ROOT = Path(__file__).resolve().parents[2]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
 from src.cropping.structure import load_structure_mask  # noqa: E402
@@ -34,7 +35,7 @@ RAW = ROOT / "data/raw/T02"
 RECON = ROOT / "artifacts/reconstruction"
 FUSION = ROOT / "artifacts/fusion/T02"
 CENTERS = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
-OUT = Path(__file__).resolve().parent
+OUT = ROOT / "expo"
 DATA = OUT / "data"
 PHOTO_WIDTH = 2048          # ancho de la foto exportada (las coordenadas quedan en px originales)
 VOXEL = 0.03                # submuestreo de la nube para que el 3D sea fluido

@@ -11,7 +11,8 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
+INDEX = ROOT / 'src/labeling/panoramic/index.html'
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'}
 
 
@@ -391,7 +392,7 @@ def make_handler(store):
             url = urlsplit(self.path)
             try:
                 if url.path == '/':
-                    data = Path(__file__).with_name('index.html').read_bytes()
+                    data = INDEX.read_bytes()
                     kind = 'text/html; charset=utf-8'
                 elif url.path == '/api/images':
                     return self.json_response(200, store.list())

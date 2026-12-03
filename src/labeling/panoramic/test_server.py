@@ -7,7 +7,7 @@ from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from src.labeling.panoramic.server import Store, make_handler
+from scripts.labeling.panoramic import Store, make_handler
 
 
 class ReviewTest(unittest.TestCase):

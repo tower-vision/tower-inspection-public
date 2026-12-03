@@ -1,7 +1,7 @@
 """Visor local para marcar a mano los centros de coating_loss.
 
 Uso, desde la raíz del repositorio:
-    .venv/bin/python src/labeling/centers/server.py
+    .venv/bin/python scripts/labeling/centers.py
 
 """
 
@@ -20,7 +20,8 @@ from urllib.parse import parse_qs, urlparse
 
 from PIL import Image
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
+INDEX = ROOT / "src/labeling/centers/index.html"
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
 
@@ -259,7 +260,7 @@ def make_handler(store, weights=None):
                 if url.path == "/":
                     self.respond(
                         200,
-                        Path(__file__).with_name("index.html").read_bytes(),
+                        INDEX.read_bytes(),
                         "text/html; charset=utf-8",
                     )
                 elif url.path == "/api/heatmap":

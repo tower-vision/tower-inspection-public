@@ -1,0 +1,10 @@
+base: base_rfdetr.yaml
+
+experiments:
+  - name: rfdetr_medium_seg_1056_low_vram_seed42
+    model_name: rfdetr-seg
+    model: rfdetr-seg-medium
+    resolution: 1056
+    gradient_checkpointing: true
+    eval_masks_head_resolution: true
+    output_dir: artifacts/segmentation/rfdetr_medium_seg_1056_low_vram_seed42

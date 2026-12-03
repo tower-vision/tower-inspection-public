@@ -2,7 +2,7 @@
 
 Desde la raíz del proyecto, iniciar con::
 
-    .venv/bin/python -m viewer.server
+    .venv/bin/python scripts/viewer/server.py
 
 Luego abrir http://127.0.0.1:8768 en el navegador. Por defecto, las
 reconstrucciones se buscan en artifacts/reconstruction. Se puede cambiar
@@ -14,12 +14,13 @@ import argparse
 import json
 import math
 import shutil
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-STATIC_DIR = Path(__file__).resolve().parent
-ROOT = STATIC_DIR.parent
+ROOT = Path(__file__).resolve().parents[2]
+STATIC_DIR = ROOT / "viewer"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -164,4 +165,6 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    if not __package__:
+        sys.path.insert(0, str(ROOT))
     main()
