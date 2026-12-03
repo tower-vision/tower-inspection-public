@@ -6,20 +6,6 @@ import cv2
 import numpy as np
 
 
-def mask_from_polygons(polygons, image_shape):
-    """Convierte los polígonos del segmentador en una máscara binaria de estructura."""
-    height, width = image_shape
-    mask = np.zeros((height, width), dtype=np.uint8)
-    for polygon in polygons:
-        points = np.asarray(polygon, dtype=float).reshape(-1, 2)
-        if not np.isfinite(points).all():
-            raise ValueError("El polígono contiene coordenadas no finitas.")
-        if len(points) >= 3:
-            points = np.clip(points, (0, 0), (width - 1, height - 1))
-            cv2.fillPoly(mask, [np.rint(points).astype(np.int32)], 1)
-    return mask
-
-
 def prepare_mask(mask: np.ndarray | None, image_shape: tuple[int, int]):
     """Acepta una máscara de menor resolución con la misma proporción."""
     if mask is None:

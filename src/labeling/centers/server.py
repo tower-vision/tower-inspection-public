@@ -18,22 +18,18 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlparse
 
-from huggingface_hub import hf_hub_download
-from huggingface_hub.errors import HfHubHTTPError
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
-DEFAULT_WEIGHTS = ROOT / "artifacts/center_detection/all_real_25e/last.pt"
-WEIGHTS_REPO = "tower-vision/tower-weights"
-WEIGHTS_FILENAME = "center_detection/all_real_25e/last.pt"
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from config.dataset import EXCLUDED_TOWERS
 from src.labeling.centers import storage
+from src.utils.config import center_voting_checkpoint
 
 REVIEWERS = storage.REVIEWERS
 
@@ -218,16 +214,6 @@ class CenterStore(storage.Store):
             return self.entry(updated)
 
 
-def resolve_weights(weights: Path | None) -> Path:
-    if weights is not None:
-        if not weights.is_file():
-            raise FileNotFoundError(f"No existe el checkpoint indicado: {weights}")
-        return weights
-    if DEFAULT_WEIGHTS.is_file():
-        return DEFAULT_WEIGHTS
-    return Path(hf_hub_download(repo_id=WEIGHTS_REPO, filename=WEIGHTS_FILENAME))
-
-
 def make_handler(store, weights=None):
     """Sirve el HTML de centros y calcula los mapas de calor a demanda."""
     heatmap_lock = Lock()
@@ -239,7 +225,7 @@ def make_handler(store, weights=None):
         if renderer is None:
             from src.labeling.centers.heatmaps import HeatmapRenderer
 
-            renderer = HeatmapRenderer(resolve_weights(weights))
+            renderer = HeatmapRenderer(center_voting_checkpoint(ROOT, weights))
         return renderer.render(image_path)
 
     class Handler(BaseHTTPRequestHandler):
@@ -345,15 +331,13 @@ def make_handler(store, weights=None):
             try:
                 with heatmap_lock:
                     png = heatmap(image_path)
-            except (FileNotFoundError, HfHubHTTPError) as error:
+            except FileNotFoundError as error:
                 self.log_error(
                     "No se pudo obtener el checkpoint de center-voting: %s", error
                 )
                 self.respond(
                     503,
-                    {
-                        "error": "No se pudo obtener el checkpoint. Revisá el acceso a Hugging Face o indicá un archivo local con --weights."
-                    },
+                    {"error": str(error)},
                 )
                 return
             except (ImportError, OSError, RuntimeError, ValueError) as error:
@@ -395,7 +379,7 @@ def main():
     parser.add_argument(
         "--weights",
         type=Path,
-        help="Checkpoint local de center-voting. Por defecto usa el modelo de 25 épocas del proyecto.",
+        help="Checkpoint local. Por defecto usa el mejor de la receta de referencia.",
     )
     parser.add_argument("--port", type=int, default=8767)
     args = parser.parse_args()

@@ -43,12 +43,6 @@ class Window:
         return self.size or self.height
 
 
-def make_window(x0: int, y0: int, width: int, height: int, size: int) -> Window:
-    if not (0 <= x0 < width and 0 <= y0 < height):
-        raise ValueError("El origen de la ventana debe estar dentro de la imagen.")
-    return Window(x0, y0, min(size, width - x0), min(size, height - y0), size)
-
-
 def grid_windows(
     width: int, height: int, window: int | None, stride: int | None
 ) -> list[Window]:

@@ -1,6 +1,5 @@
-"""Gráficos del EDA y de los experimentos de segmentación y detección."""
+"""Gráficos de los experimentos de segmentación de estructura."""
 
-import json
 import random
 from pathlib import Path
 
@@ -8,118 +7,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from IPython.display import display
-from matplotlib.patches import FancyBboxPatch, Patch, Polygon
+from matplotlib.patches import Patch, Polygon
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 from PIL import Image
-
-
-def plot_synthetic_batch(synthetic_dir, n=6):
-    """Muestra hasta n imágenes sintéticas al azar con sus centros anotados."""
-    if n < 1:
-        raise ValueError("n debe ser positivo.")
-    synthetic_dir = Path(synthetic_dir)
-    with (synthetic_dir / "synthetic_annotations.jsonl").open(encoding="utf-8") as stream:
-        records = [json.loads(line) for line in stream if line.strip()]
-    count = min(n, len(records))
-    if not count:
-        return
-    cols = min(3, count)
-    rows = (count + cols - 1) // cols
-    fig, axes = plt.subplots(
-        rows, cols, figsize=(5 * cols, 4.5 * rows),
-        layout="constrained", squeeze=False,
-    )
-    for ax, record in zip(axes.flat, random.sample(records, count)):
-        with Image.open(synthetic_dir / record["file_name"]) as image:
-            ax.imshow(image.convert("RGB"))
-        points = record["objects"]["center"]
-        if points:
-            x, y = zip(*points)
-            ax.scatter(x, y, s=20, c="lime", edgecolors="black", linewidths=0.7)
-        ax.set_title(
-            f"{Path(record['file_name']).stem} · {len(points)} centros",
-            fontsize=9,
-        )
-    for ax in axes.flat:
-        ax.axis("off")
-    plt.show()
-
-
-def plot_pipeline(window=1024, stride=768):
-    """Une detección y reconstrucción mediante correspondencias 2D–3D."""
-    fig, ax = plt.subplots(figsize=(14, 4.8), layout="constrained")
-    nodes = [
-        (0, 1, "Fotos originales\nvistas solapadas", "#eaf2f8"),
-        (1.8, 2, "Segmentación\nstructure", "#eaf2f8"),
-        (3.6, 2, f"Recortes {window}²\npaso {stride}", "#eaf2f8"),
-        (5.4, 2, "Detección 2D\ncoating_loss\ncentros → foto original", "#eaf2f8"),
-        (1.8, 0, "SIFT\nmatching entre vistas", "#eaf6ed"),
-        (3.6, 0, "COLMAP / SfM\nposes + triangulación", "#eaf6ed"),
-        (5.4, 0, "Nube 3D + cámaras\nMVS / malla opcional", "#eaf6ed"),
-        (7.3, 1, "Match 2D ↔ 3D\npunto visible en caja\n(misma vista)", "#fff2d5"),
-        (9.2, 1, "Defecto en 3D\npunto + vistas", "#fff2d5"),
-    ]
-    patches = []
-    for x, y, text, color in nodes:
-        patch = FancyBboxPatch(
-            (x - 0.7, y - 0.35),
-            1.4,
-            0.7,
-            boxstyle="round,pad=0.09",
-            facecolor=color,
-            edgecolor="#617589",
-        )
-        ax.add_patch(patch)
-        patches.append(patch)
-        ax.text(
-            x,
-            y,
-            text,
-            ha="center",
-            va="center",
-            fontsize=9,
-        )
-    for source, target in [
-        (0, 1),
-        (1, 2),
-        (2, 3),
-        (0, 4),
-        (4, 5),
-        (5, 6),
-        (3, 7),
-        (6, 7),
-        (7, 8),
-    ]:
-        ax.annotate(
-            "",
-            nodes[target][:2],
-            nodes[source][:2],
-            arrowprops=dict(
-                arrowstyle="->",
-                color="#555555",
-                patchA=patches[source],
-                patchB=patches[target],
-                shrinkA=4,
-                shrinkB=4,
-            ),
-        )
-    ax.text(3.6, 2.7, "Segmentación y detección", ha="center", color="#377eb8")
-    ax.text(3.6, -0.7, "Reconstrucción", ha="center", color="#39834a")
-    ax.text(
-        7.3,
-        -0.55,
-        "Asociación con calibración y pose de cámara",
-        ha="center",
-        fontsize=9,
-        color="#666666",
-    )
-    ax.set(
-        xlim=(-0.9, 10.1),
-        ylim=(-1, 3),
-        title="Pipeline propuesto · detección + reconstrucción → defecto en 3D",
-    )
-    ax.axis("off")
-    plt.show()
 
 
 def load_segmentation_runs(weights_dir):
@@ -134,9 +24,12 @@ def _load_yolo_runs(weights_dir):
     runs = {}
     for weights in sorted(Path(weights_dir).rglob("best.pt")):
         checkpoint = torch.load(weights, map_location="cpu", weights_only=False)
-        name = Path(checkpoint["train_args"]["model"]).stem.replace("-seg", "").upper()
+        args = checkpoint["train_args"]
+        name = Path(args["model"]).stem.replace("-seg", "").upper()
         runs[name] = {
             "weights": weights,
+            "data": args["data"],
+            "imgsz": args["imgsz"],
             "history": pd.DataFrame(checkpoint["train_results"]),
             "metrics": checkpoint["train_metrics"],
         }

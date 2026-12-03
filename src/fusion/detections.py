@@ -3,60 +3,9 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import torch
-from PIL import Image
-from scipy.spatial import cKDTree
 
-from src.cropping import Cropper
-from src.models.center_detection.center_voting_detector import CenterVotingDetector, _image_tensor
-from src.models.factory import create_model
 
 from . import geometry as fg
-
-
-def load_detector(weights, device: str = "cpu") -> CenterVotingDetector:
-    """Carga un checkpoint de Center Voting para inferencia."""
-    return create_model("center-voting", weights, device=device, backbone_mode="layer4").eval()
-
-
-def _merge(votes: np.ndarray, scores: np.ndarray, radius: float) -> np.ndarray:
-    """Fusión greedy: el voto de mayor confianza absorbe a sus vecinos a ``radius`` px."""
-    tree, suppressed, keep = cKDTree(votes), np.zeros(len(votes), bool), []
-    for i in np.argsort(-scores, kind="stable"):
-        if not suppressed[i]:
-            keep.append(i)
-            suppressed[tree.query_ball_point(votes[i], radius)] = True
-    return np.asarray(keep, int)
-
-
-@torch.inference_mode()
-def detect_centers(model, path, cropper: Cropper, confidence: float,
-                   merge_radius: float = 12.0) -> pd.DataFrame:
-    """Corre center-voting por ventanas y fusiona los votos en píxeles de la foto.
-
-    La fusión se hace sobre la foto completa, así un daño visible en dos ventanas
-    solapadas da un solo centro.
-    """
-    image = np.asarray(Image.open(path).convert("RGB"))
-    height, width = image.shape[:2]
-    device = next(model.parameters()).device
-    model.eval()
-    votes, scores = [], []
-    for w in cropper.plan((height, width)).windows:
-        crop = Image.fromarray(cropper.extract(image, w))
-        logits, offsets = model(_image_tensor(crop, None).unsqueeze(0).to(device))
-        s = logits[0, 0].float().sigmoid()
-        rows, cols = torch.where(s >= confidence)
-        local = model.stride * (torch.stack((cols, rows), 1) + offsets[0][:, rows, cols].T.float())
-        local = local.cpu().numpy()
-        inside = (local >= 0).all(1) & (local[:, 0] < w.width) & (local[:, 1] < w.height)
-        votes.append(local[inside] + (w.x0, w.y0))
-        scores.append(s[rows, cols].cpu().numpy()[inside])
-    votes, scores = np.concatenate(votes), np.concatenate(scores)
-    if not len(votes):
-        return pd.DataFrame(columns=["x", "y", "confidence"])
-    keep = _merge(votes, scores, merge_radius)
-    return pd.DataFrame({"x": votes[keep, 0], "y": votes[keep, 1], "confidence": scores[keep]})
 
 
 def group_detections(points: pd.DataFrame, radius_px: float, scale: dict | None = None,
@@ -70,6 +19,7 @@ def group_detections(points: pd.DataFrame, radius_px: float, scale: dict | None 
     en las cámaras de mayor foco, para que mida lo mismo sobre la torre. Con ``members``
     devuelve además, para cada fila de ``points``, el índice de su representante.
     """
+    from scipy.spatial import cKDTree
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -99,6 +49,8 @@ def visibility(model, cloud: np.ndarray, names, X: np.ndarray,
     es visible si su profundidad no supera la del z-buffer en más de ``tol`` (relativo).
     """
     X = np.atleast_2d(X)
+    if not len(X):
+        return pd.DataFrame(index=names)
     out = {}
     for name in names:
         image = model.find_image_with_name(name)
@@ -127,51 +79,15 @@ def visibility(model, cloud: np.ndarray, names, X: np.ndarray,
 
 
 def multiview_support(hits: pd.DataFrame, damages: pd.DataFrame, labels: np.ndarray,
-                      visible: pd.DataFrame, reprojected: pd.DataFrame | None = None) -> pd.DataFrame:
-    """Agrega a cada daño 3D en cuántas fotos se ve y en cuántas lo detectó el modelo.
-
-    Sin ``reprojected`` cuenta las fotos cuyos centros cayeron en el grupo 3D; con la
-    salida de :func:`reprojection_support` suma además las fotos con una detección
-    cerca de la proyección del daño.
-    """
+                      visible: pd.DataFrame) -> pd.DataFrame:
+    """Cuenta cuántas fotos ven y respaldan cada daño 3D."""
     located = hits.dropna(subset=["X", "Y", "Z"]).reset_index(drop=True)
     detected = (pd.crosstab(labels, located["image"]).reindex(columns=visible.index, fill_value=0) > 0).T
-    if reprojected is not None:
-        detected = detected | reprojected.reindex(index=visible.index, fill_value=False).to_numpy()
     damages = damages.copy()
     damages["fotos_visible"] = (visible | detected.values).sum(axis=0).to_numpy()
     damages["fotos_detectado"] = detected.sum(axis=0).to_numpy()
     damages["soporte"] = damages.fotos_detectado / damages.fotos_visible
     return damages
-
-
-def reprojection_support(model, X: np.ndarray, visible: pd.DataFrame, det: pd.DataFrame,
-                         radius_px: float, f_ref: float = 2741.0) -> pd.DataFrame:
-    """Matriz foto × daño: True si hay una detección cerca de donde el daño cae en la foto.
-
-    Cada daño 3D se proyecta en las fotos donde es visible y se busca un centro de
-    ``det`` (columnas image_name, x, y) a menos de ``radius_px``, escalado con el foco
-    de cada cámara. Compara en píxeles, así no depende de que la profundidad de cada
-    foto ubique el daño en el mismo punto 3D.
-    """
-    X = np.atleast_2d(X)
-    by_photo = dict(tuple(det.groupby("image_name")))
-    out = {}
-    for name in visible.index:
-        hit = np.zeros(len(X), bool)
-        d = by_photo.get(name)
-        if d is not None and len(d):
-            image = model.find_image_with_name(name)
-            cam = model.cameras[image.camera_id]
-            R, t = fg.pose_cam_from_world(image)
-            Pc = X @ R.T + t
-            front = Pc[:, 2] > 1e-9
-            uv = np.full((len(X), 2), -1e9)
-            uv[front] = np.asarray(cam.img_from_cam(Pc[front]), float).reshape(-1, 2)
-            dist, _ = cKDTree(d[["x", "y"]].to_numpy()).query(np.nan_to_num(uv, nan=-1e9))
-            hit = dist <= radius_px * cam.params[0] / f_ref
-        out[name] = hit & visible.loc[name].to_numpy()
-    return pd.DataFrame(out, index=pd.RangeIndex(len(X), name="grupo")).T
 
 
 def cluster_hits(hits: pd.DataFrame, eps: float, score_col: str | None = None):
@@ -192,7 +108,10 @@ def cluster_hits(hits: pd.DataFrame, eps: float, score_col: str | None = None):
             row["confianza_media"] = float(h.loc[m, score_col].mean())
             row["confianza_max"] = float(h.loc[m, score_col].max())
         rows.append(row)
-    return pd.DataFrame(rows), labels
+    columns = ["grupo", "n_puntos", "X", "Y", "Z", "dispersion"]
+    if score_col:
+        columns.extend(["confianza_media", "confianza_max"])
+    return pd.DataFrame(rows, columns=columns), labels
 
 
 def match_3d(pred: np.ndarray, gt: np.ndarray, radius: float) -> dict:

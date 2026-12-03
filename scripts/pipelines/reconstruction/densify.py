@@ -1,13 +1,13 @@
 r"""Densifica y malla una reconstrucción, o limpia y malla una nube PLY existente.
 Desde la raíz, ejecutar MVS (requiere CLI de COLMAP con CUDA):
     .venv/bin/python -m scripts.pipelines.reconstruction.densify \
-      --input artifacts/reconstruction/T02_panoramic \
-      --output artifacts/reconstruction/T02_dense
+      --input artifacts/reconstruction/T02_sfm \
+      --output artifacts/reconstruction/T02_surface --preview-triangles 100000
 
 Usar una nube ya densa y ajustar el mallado:
     .venv/bin/python -m scripts.pipelines.reconstruction.densify \
-      --input artifacts/reconstruction/T02_dense/mvs/fused.ply \
-      --output artifacts/reconstruction/T02_mesh --voxel-size 0.01 \
+      --input artifacts/reconstruction/T02_surface/mvs/fused.ply \
+      --output artifacts/reconstruction/T02_surface_prueba --voxel-size 0.01 \
       --poisson-depth 10 --density-quantile 0.05 --point-weight 2 \
       --linear-fit --preview-triangles 100000
 

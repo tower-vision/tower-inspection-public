@@ -1,7 +1,7 @@
 """Exporta los datos de la app de la exposición para una foto de T02.
 
 Uso, desde la raíz del proyecto:
-    .venv/Scripts/python expo/build_data.py [--photo DJI_..._D.JPG]
+    .venv/bin/python expo/build_data.py [--photo DJI_..._D.JPG]
 
 Escribe ``expo/data/`` (foto, máscara, recorte y ``data.js``) y copia Plotly a
 ``expo/vendor/``. Todo queda precalculado: la app no corre modelos y se abre con
@@ -17,24 +17,22 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import open3d as o3d
 import pandas as pd
 import plotly
-import pycolmap
-from huggingface_hub import hf_hub_download
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
+from src.cropping.structure import load_structure_mask  # noqa: E402
+from src.data.segmentation import default_masks_dir  # noqa: E402
 from src.fusion import geometry as fg  # noqa: E402
-from src.reconstruction.sfm import tower_frame  # noqa: E402
+from src.fusion.pipeline import load_scene  # noqa: E402
 
 RAW = ROOT / "data/raw/T02"
 RECON = ROOT / "artifacts/reconstruction"
 FUSION = ROOT / "artifacts/fusion/T02"
-DET_CSV = FUSION / "detecciones_resnet18_layer4_1024_reviewed_20261120_c0.4.csv"
 CENTERS = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 OUT = Path(__file__).resolve().parent
 DATA = OUT / "data"
@@ -52,15 +50,6 @@ def exif_facts(path: Path) -> dict:
     return dict(modelo=exif.get(0x0110), focal35=sub.get(0xA405), fecha=sub.get(0x9003),
                 ancho=img.width, alto=img.height,
                 altura=round(float(alt.group(1)), 1) if alt else None)
-
-
-def structure_mask(name: str) -> np.ndarray:
-    """Máscara de la torre del frente, bajada del dataset si falta."""
-    rel = f"annotations/segmentation/masks/T02/{name}.png"
-    local = ROOT / "data" / rel
-    if not local.exists():
-        hf_hub_download("tower-vision/tower-data", rel, repo_type="dataset", local_dir=ROOT / "data")
-    return np.asarray(Image.open(local).convert("L"))
 
 
 def frustum(model, image, size: float) -> np.ndarray:
@@ -115,13 +104,28 @@ def render_tower(X, C, dam, conf, cams) -> None:
 
 
 def main(photo: str) -> None:
+    for name in ("detecciones.csv", "hits.csv", "danos_3d.csv", "summary.json"):
+        if not (FUSION / name).is_file():
+            raise FileNotFoundError(f"Falta {FUSION / name}. Ejecutá notebooks/06_fusion.ipynb.")
+    scene = load_scene(RAW, RECON)
+    model, frame, tower = scene.model, scene.frame, scene.tower
+    photo_keys = [name for name, path in scene.index.items() if path.name == photo]
+    if len(photo_keys) != 1:
+        raise ValueError(f"Se esperaba una foto de detección registrada para {photo}.")
+    photo_key = photo_keys[0]
+    src, image = scene.index[photo_key], scene.images[photo_key]
+    all_det = pd.read_csv(FUSION / "detecciones.csv")
+    det = all_det[all_det.image_name == photo_key]
+    hits = pd.read_csv(FUSION / "hits.csv")
+    dam = pd.read_csv(FUSION / "danos_3d.csv")
+    confidence = json.loads((FUSION / "summary.json").read_text(encoding="utf-8"))["confidence"]
+    mask = load_structure_mask(src, default_masks_dir(RAW.parent), "T02")
+    if mask is None:
+        raise FileNotFoundError(f"Falta la máscara de {photo}. Descargá el bundle de segmentación.")
+    mask = mask > 0
+
     for sub in ("data", "vendor"):
         (OUT / sub).mkdir(exist_ok=True)
-    model = pycolmap.Reconstruction(RECON / "T02_dense_all/sparse/0")
-    frame = tower_frame(model)
-    index = fg.photo_index([RAW / "detection", RAW / "panoramic"])
-    src = index[photo]
-    image = model.find_image_with_name(photo)
 
     # 1. Foto
     facts = exif_facts(src)
@@ -132,7 +136,6 @@ def main(photo: str) -> None:
         full = np.asarray(im.convert("RGB"))
 
     # 2. Segmentación: PNG con la torre coloreada y el resto transparente
-    mask = structure_mask(photo) > 0
     rgba = np.zeros((*mask.shape, 4), np.uint8)
     rgba[mask] = (63, 208, 224, 165)          # --tower
     Image.fromarray(rgba).resize(small.size, Image.NEAREST).save(DATA / "mascara.png", optimize=True)
@@ -144,36 +147,31 @@ def main(photo: str) -> None:
     windows = [[w.x0, w.y0, w.width, w.height, (w.x0, w.y0) in selected]
                for w in grid_windows(W, H, cfg.window, cfg.stride)]
 
-    # 4. Detección: centros del modelo (umbral bajo, la app filtra) y anotación manual
-    det = pd.read_csv(DET_CSV)
-    det = det[det.image_name == photo]
+    # 4. Detección: centros producidos por la corrida de fusión y anotación manual
     ann = pd.read_json(CENTERS, lines=True)
     ann = ann[ann.file_name.map(lambda f: Path(f).name) == photo]
     manual = ann.iloc[0].objects["center"] if len(ann) else []
     best = max((w for w in windows if w[4]), key=lambda w: (
-        (det.x.between(w[0], w[0] + w[2]) & det.y.between(w[1], w[1] + w[3]) & (det.confidence >= 0.73)).sum()))
+        (det.x.between(w[0], w[0] + w[2]) & det.y.between(w[1], w[1] + w[3])).sum()))
     x0, y0, ww, wh = best[:4]
     Image.fromarray(full[y0:y0 + wh, x0:x0 + ww]).save(DATA / "recorte.jpg", quality=88)
 
     # 5. Reconstrucción: nube de la torre y cámaras, en el marco de la torre
-    tower = o3d.io.read_point_cloud(str(RECON / "T02_tower_mesh/cleaned.ply"))
     n_cloud = len(tower.points)
     view = tower.voxel_down_sample(VOXEL)
     xyz = fg.apply_frame(frame, np.asarray(view.points))
     rgb = (np.asarray(view.colors) * 255).astype(np.uint8)
     cams = []
-    for im in model.images.values():
+    for i in model.reg_image_ids():
+        im = model.images[i]
         c = fg.apply_frame(frame, fg.camera_center(*fg.pose_cam_from_world(im))[None])[0]
         cams.append([*np.round(c, 3), im.camera_id])
     fr = fg.apply_frame(frame, frustum(model, image, 0.35))
 
     # 6. Fusión: impactos de esta foto y daños 3D de toda la torre
-    hits = pd.read_csv(FUSION / "hits.csv")
-    mine = hits[(hits.image == photo) & (hits.status == "ok")]
+    mine = hits[(hits.image == photo_key) & (hits.status == "ok")]
     mine_xyz = fg.apply_frame(frame, mine[["X", "Y", "Z"]].to_numpy())
-    dam = pd.read_csv(FUSION / "danos_3d.csv")
     dam_xyz = fg.apply_frame(frame, dam[["X", "Y", "Z"]].to_numpy())
-    all_det = pd.read_csv(FUSION / "detecciones_resnet18_layer4_1024_reviewed_20261120_c0.73.csv")
 
     r3 = lambda a: np.round(np.asarray(a, float), 3).tolist()  # noqa: E731
     data = dict(
@@ -181,7 +179,7 @@ def main(photo: str) -> None:
         mascara=dict(src="data/mascara.png", cobertura=round(float(mask.mean()), 3)),
         recortes=dict(ventana=cfg.window, paso=cfg.stride, ventanas=windows,
                       ejemplo=dict(src="data/recorte.jpg", x0=x0, y0=y0, w=ww, h=wh)),
-        deteccion=dict(umbral=0.73, centros=[[round(x, 1), round(y, 1), round(c, 3)]
+        deteccion=dict(umbral=confidence, umbral_minimo=confidence, centros=[[round(x, 1), round(y, 1), round(c, 3)]
                                               for x, y, c in det[["x", "y", "confidence"]].to_numpy()],
                        manual=[[round(x, 1), round(y, 1)] for x, y in manual]),
         nube=dict(xyz=r3(xyz), rgb=rgb.ravel().tolist(), puntos=n_cloud),
