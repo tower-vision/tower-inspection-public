@@ -5,13 +5,10 @@ from src.data.huggingface import download_dataset
 from src.data.segmentation import default_masks_dir
 from src.preprocessing.center_detection import prepare_data
 
-from .prepare_crops import prepare_crops_from_config
-from .prepare_detection import prepare_detection
 from .prepare_segmentation import prepare_segmentation
 from .train import train
 
 ROOT = Path(__file__).resolve().parents[2]
-DETECTION_METADATA = ROOT / "data/annotations/detection/metadata.jsonl"
 CENTER_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 
 
@@ -41,19 +38,17 @@ def run_experiment(
         images_dir (Path): Raíz de las imágenes; también es el destino de una descarga
             opcional.
         output_dir (Path): Carpeta nueva o vacía para el dataset preparado.
-        config (dict): Parámetros de entrenamiento. task puede ser detection,
-            center_detection o segmentation. data se reemplaza por el archivo generado.
+        config (dict): Parámetros de entrenamiento. task puede ser center_detection
+            o segmentation. data se reemplaza por el archivo generado.
         device (str): Dispositivo de entrenamiento, por ejemplo, cpu, mps o 0.
-        metadata_path (Path | None): Reemplaza el inventario JSONL para cajas o centros.
+        metadata_path (Path | None): Reemplaza el manifiesto JSONL de centros.
         masks_dir (Path | None): Reemplaza la raíz de máscaras del YAML de recortes;
             en segmentación busca el bundle descargado o data/annotations/segmentation/masks.
         download (bool): Si es True, descarga el dataset completo antes de prepararlo.
         repo_id (str): Repositorio de Hugging Face que se usa si download es True.
         revision (str | None): Rama, etiqueta o commit del dataset a descargar.
 
-    En detección de cajas, config.cropping apunta al YAML de recortes y null
-    conserva fotos completas. La detección de centros usa ese YAML para preparar
-    recortes a escala original y toma el YAML compartido si se omite la ruta.
+    Center Voting usa config.cropping para preparar recortes a escala original.
 
     Returns:
         Path: Ruta al mejor checkpoint del entrenamiento.
@@ -61,38 +56,24 @@ def run_experiment(
     config = config.copy()
     cropping = config.pop("cropping", None)
     task = config.get("task")
-    if task not in {"detection", "center_detection", "segmentation"}:
-        raise ValueError("task debe ser detection, center_detection o segmentation.")
+    if task not in {"center_detection", "segmentation"}:
+        raise ValueError("task debe ser center_detection o segmentation.")
 
     if download:
         download_dataset(repo_id=repo_id, output_dir=images_dir, revision=revision)
 
     if task == "center_detection":
         source = metadata_path or config.get("data") or CENTER_METADATA
+        synthetic = config.pop("synthetic_data", None)
         data = prepare_data(
             metadata_path=ROOT / Path(source),
             output_dir=output_dir,
             cropping=ROOT / Path(cropping) if cropping else DEFAULT_CONFIG,
             images_dir=images_dir,
             masks_dir=masks_dir,
-            synthetic_data=config.pop("synthetic_data", None),
+            synthetic_data=ROOT / Path(synthetic) if synthetic else None,
             validation=config.get("validation", True),
         )
-    elif task == "detection":
-        metadata_path = metadata_path or DETECTION_METADATA
-        if cropping:
-            data = prepare_crops_from_config(
-                ROOT / Path(cropping),
-                metadata_path=metadata_path,
-                images_dir=images_dir,
-                output_dir=output_dir,
-                **({"masks_dir": masks_dir} if masks_dir is not None else {}),
-            )
-            for split in ("train", "val"):
-                if not any((output_dir / "images" / split).glob("*.jpg")):
-                    raise ValueError(f"El dataset no tiene recortes de {split}.")
-        else:
-            data = prepare_detection(metadata_path, images_dir, output_dir)
     else:
         data = prepare_segmentation(
             masks_dir if masks_dir is not None else default_masks_dir(images_dir),

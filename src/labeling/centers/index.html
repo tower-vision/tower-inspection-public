@@ -17,7 +17,7 @@
 <label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
 <label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option><option value="unchecked">Revisadas sin repasar</option></select>
 <label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
-<p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo. Las cajas celestes son las anotaciones anteriores y sirven solo de guía para encontrar el daño.</p>
+<p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo.</p>
 <label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
 <label for="note">Nota</label><textarea id="note" placeholder="Obligatoria si necesita revisión"></textarea>
 <button id="done" class="primary" style="width:100%;margin-top:10px" title="Marca la imagen como revisada, guarda y pasa a la siguiente pendiente (Enter)">✓ Revisada y siguiente</button>
@@ -29,7 +29,6 @@
 <div id="toolbar">
 <button id="undo" disabled title="Deshacer (Ctrl+Z / ⌘Z)">↶ Deshacer</button>
 <button id="fit">Ajustar imagen</button><label for="zoom" style="margin:0">Zoom</label><input id="zoom" type="range" min="5" max="200" value="50"><span id="zoomText"></span>
-<label class="check"><input id="guides" type="checkbox" checked>Cajas de guía</label>
 <button id="heatmapToggle" disabled aria-pressed="false" aria-keyshortcuts="H" title="Mostrar u ocultar la confianza del modelo">Mapa de calor (H)</button>
 <span id="heatmapStatus" role="status"></span><span id="message" role="status" aria-live="polite">Cargando…</span>
 </div>
@@ -45,14 +44,13 @@ if(location.protocol==='file:'){
  document.body.innerHTML='<section style="max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre style="padding:14px;background:#080d12">.venv/bin/python src/labeling/centers/server.py</pre><a style="color:#23cfff" href="http://127.0.0.1:8767">Abrir en http://127.0.0.1:8767</a></section>';
 }else{
 const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
-const REVIEWERS=['Cata','Patru','Mathi'], pointColor='#ffd23f', guideColor='#23cfff';
+const REVIEWERS=['Cata','Patru','Mathi'], pointColor='#ffd23f';
 let rows=[], index=-1, record=null, selected=-1, dirty=false, revision=0, timer=null, saving=null, ready=false, navigating=false;
 let drag=null, undoHistory=[];
 let showHeatmap=false, heatmapRequest=null, heatmapUrl=null;
 let activeReviewer=localStorage.getItem('tower-center-reviewer')||'';
 if(!REVIEWERS.includes(activeReviewer))activeReviewer='';
 $('reviewer').value=activeReviewer;$('reviewer').disabled=true;
-$('guides').checked=localStorage.getItem('tower-center-guides')!=='0';
 
 function message(text,error=false){$('message').textContent=text;$('message').style.color=error?'#ffb6a5':'#a8d8bf'}
 async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Error de conexión');return data}
@@ -79,20 +77,19 @@ async function flush(){
 
 const inRound=x=>x.round_priority!==undefined;
 const imageOrder=i=>rows[i].round_priority??i;
-function labelable(x){return inRound(x)||(x.guide_boxes||[]).length>0||x.record.objects.center.length>0}
 // Repaso: segunda mirada a una imagen ya revisada (por ejemplo, con el mapa de calor).
 const isReviewed=x=>x.record.status==='reviewed', isRechecked=x=>!!x.record.rechecked;
 const needsWork=x=>!isReviewed(x)||!isRechecked(x);
 function progress(){
  if(!activeReviewer){$('progress').textContent='Elegí un reviewer para abrir su lote';return}
- const batch=rows.filter(x=>labelable(x)&&x.assigned_reviewer===activeReviewer);
+ const batch=rows.filter(x=>x.assigned_reviewer===activeReviewer);
  const checked=batch.filter(x=>!needsWork(x)).length;
  $('progress').textContent=batch.some(inRound)?`${activeReviewer}: ${checked} / ${batch.length} repasadas`:`${activeReviewer}: ${batch.filter(isReviewed).length} / ${batch.length} revisadas · repaso ${batch.filter(isRechecked).length} / ${batch.length}`;
 }
 function matchesFilter(x){const f=$('filter').value;return !f||(f==='unchecked'?isReviewed(x)&&!isRechecked(x):x.record.status===f)}
 function indices(){
  if(!activeReviewer)return [];
- const visible=rows.flatMap((x,i)=>labelable(x)&&x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[]);
+ const visible=rows.flatMap((x,i)=>x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[]);
  return visible.sort((a,b)=>imageOrder(a)-imageOrder(b));
 }
 // Primero lo pendiente; si el lote ya está revisado, la primera imagen sin repasar.
@@ -168,10 +165,6 @@ function draw(){
  if(!record)return;
  const annotations=$('annotations');
  annotations.replaceChildren();
- if($('guides').checked)for(const b of rows[index].guide_boxes||[]){
-  annotations.append(svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:guideColor,'fill-opacity':.12,stroke:'#000','stroke-width':4,'stroke-opacity':.6,'vector-effect':'non-scaling-stroke','pointer-events':'none'}));
-  annotations.append(svg('rect',{x:b[0],y:b[1],width:b[2],height:b[3],fill:'none',stroke:guideColor,'stroke-width':2,'vector-effect':'non-scaling-stroke','pointer-events':'none'}));
- }
  const r=6/zoomFactor(), arm=11/zoomFactor();
  centers().forEach(([x,y],i)=>{
   const color=i===selected?'#ffffff':pointColor, g=svg('g',{'data-point':i,style:'cursor:move'});
@@ -216,7 +209,6 @@ document.addEventListener('keydown',e=>{
 });
 $('undo').onclick=undo;$('zoom').oninput=scale;$('fit').onclick=fit;
 $('heatmapToggle').onclick=toggleHeatmap;
-$('guides').onchange=()=>{localStorage.setItem('tower-center-guides',$('guides').checked?'1':'0');draw()};
 $('save').onclick=()=>{if(record)mark();flush().catch(e=>message(e.message,true))};
 $('done').onclick=async()=>{
  if(!record||!ready)return;

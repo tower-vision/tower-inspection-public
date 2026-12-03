@@ -1,4 +1,4 @@
-"""Ventanas y anotaciones SAHI; coordenadas de borde, sin rotar EXIF."""
+"""Grilla de ventanas SAHI; coordenadas de borde, sin rotar EXIF."""
 
 from dataclasses import dataclass
 from math import nextafter
@@ -6,7 +6,6 @@ from math import nextafter
 import cv2
 import numpy as np
 from sahi.slicing import get_slice_bboxes
-from sahi.utils.coco import CocoAnnotation
 
 
 @dataclass(frozen=True)
@@ -94,43 +93,3 @@ def cut_window(image: np.ndarray, window: Window) -> np.ndarray:
             value=(114, 114, 114),
         )
     return crop
-
-
-def xywh_to_xyxy(box) -> tuple[float, float, float, float]:
-    x, y, width, height = box
-    return x, y, x + width, y + height
-
-
-def transform_box(box, window: Window, min_area_keep=0.5, min_side=4.0):
-    """Intersección en coordenadas locales y estado full/truncated/reject.
-
-    None significa que no hay intersección. Incluso reject devuelve el fragmento
-    visible: sirve para visualizarlo y para etiquetar TODOS los fragmentos en val.
-    La fracción corresponde al área de la caja, no a una máscara del daño.
-    """
-    x1, y1, x2, y2 = box
-    annotation = CocoAnnotation.from_coco_bbox(
-        bbox=[x1, y1, x2 - x1, y2 - y1], category_id=0, category_name="coating_loss"
-    )
-    sliced = annotation.get_sliced_coco_annotation(
-        [window.x0, window.y0, window.x0 + window.width, window.y0 + window.height]
-    )
-    if sliced.area <= 0:
-        return None
-    left, top, width, height = sliced.bbox
-    if sliced.area >= annotation.area - 1e-6:
-        status = "full"
-    elif (
-        sliced.area / annotation.area >= min_area_keep
-        and min(width, height) >= min_side
-    ):
-        status = "truncated"
-    else:
-        status = "reject"
-    return (
-        left,
-        top,
-        left + width,
-        top + height,
-        status,
-    )

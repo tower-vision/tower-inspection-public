@@ -8,7 +8,7 @@ Convenciones (importante para no mezclar marcos):
   los rayos en el marco original y transformar solo el resultado (``apply_frame``).
 * Un punto 2D está en píxeles de la foto original, con origen en la esquina
   superior izquierda de la imagen (el centro del primer píxel es (0.5, 0.5)),
-  que es la convención de COLMAP y la de las cajas normalizadas × (W, H).
+  que es la convención de COLMAP para los puntos en píxeles de la foto.
 * La escala del modelo es arbitraria hasta fijarla con ``scale_from_reference``.
 
 Las funciones puras (``ray_from_pose``, ``consolidate_hits``) no dependen de
@@ -403,21 +403,6 @@ def load_points_csv(path: str | Path) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Faltan columnas en {path}: {sorted(missing)}")
     return df
-
-
-def centers_from_yolo_txt(txt_path: str | Path, width: int, height: int) -> pd.DataFrame:
-    """Centros de cajas YOLO (``clase xc yc w h`` normalizado) en píxeles.
-
-    PROVISIONAL: el centro de una caja puede caer fuera del daño; no es un
-    punto interior revisado.
-    """
-    rows = []
-    for line in Path(txt_path).read_text().splitlines():
-        parts = line.split()
-        if len(parts) >= 5:
-            _, xc, yc, w, h = map(float, parts[:5])
-            rows.append(dict(x=xc * width, y=yc * height, w=w * width, h=h * height, provisional=True))
-    return pd.DataFrame(rows, columns=["x", "y", "w", "h", "provisional"])
 
 
 def find_photo(name: str, dirs: list[str | Path]) -> Path | None:

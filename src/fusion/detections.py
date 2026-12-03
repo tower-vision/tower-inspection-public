@@ -9,16 +9,14 @@ from scipy.spatial import cKDTree
 
 from src.cropping import Cropper
 from src.models.center_detection.center_voting_detector import CenterVotingDetector, _image_tensor
+from src.models.factory import create_model
 
 from . import geometry as fg
 
 
 def load_detector(weights, device: str = "cpu") -> CenterVotingDetector:
-    """Carga un checkpoint de center-voting (sin pasar por la fábrica, que pide YOLO y RF-DETR)."""
-    model = CenterVotingDetector(weights=None, backbone_mode="layer4")
-    if weights != "none":
-        model.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
-    return model.to(device).eval()
+    """Carga un checkpoint de Center Voting para inferencia."""
+    return create_model("center-voting", weights, device=device, backbone_mode="layer4").eval()
 
 
 def _merge(votes: np.ndarray, scores: np.ndarray, radius: float) -> np.ndarray:

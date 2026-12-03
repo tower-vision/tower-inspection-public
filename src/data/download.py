@@ -11,40 +11,6 @@ DATA_REPO = "tower-vision/tower-data"
 WEIGHTS_REPO = "tower-vision/tower-weights"
 
 
-def load_notebook_annotations(root: Path, cfg: dict) -> dict:
-    """Carga el inventario y aplica la revisión disponible para exploración.
-
-    El inventario publicado ya está revisado. review_path permite aplicar
-    explícitamente otra revisión cuando se indique en la configuración.
-    """
-    import warnings
-
-    from src.cropping.labels import load_annotations
-
-    root = Path(root)
-    metadata = root / cfg["metadata_path"]
-    ensure_dataset_files(root / "data", [metadata.relative_to(root / "data").as_posix()])
-    review = root / cfg["review_path"] if cfg.get("review_path") else None
-    if review is not None and not review.is_file():
-        remote_name = review.relative_to(root).as_posix()
-        api = HfApi()
-        revision = api.dataset_info(DATA_REPO).sha
-        files = api.list_repo_files(DATA_REPO, repo_type="dataset", revision=revision)
-        if remote_name in files:
-            download_dataset(DATA_REPO, root, revision=revision, include=[remote_name])
-            if not review.is_file():
-                raise FileNotFoundError(f"No se descargó la revisión: {review}")
-        else:
-            warnings.warn(
-                f"No existe {review} y no está publicado en {DATA_REPO}. "
-                "Se carga el inventario publicado, ya revisado, sin revisión externa.",
-                UserWarning,
-                stacklevel=2,
-            )
-            review = None
-    return load_annotations(metadata, review)
-
-
 def ensure_dataset_files(output_dir: Path, names) -> None:
     """Descarga únicamente las rutas remotas que todavía no existen localmente."""
     output_dir = Path(output_dir)
