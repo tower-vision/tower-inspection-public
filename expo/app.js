@@ -232,7 +232,10 @@ const STEPS = [
             <p class="eyebrow">Trabajo final <span>/</span> Visión artificial</p>
             <h1>Inspección de torres <em>con drones.</em></h1>
             <p class="intro">Seguí una foto de dron desde el vuelo hasta el mapa 3D con cada desprendimiento de pintura de la estructura.</p>
-            <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
+            <div class="cta-row">
+              <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
+              <button class="cta ghost" id="pipeline">Ejecutar pipeline ${ARROW}</button>
+            </div>
           </div>
           <figure class="tower-orbit">
             <canvas id="turn" role="img" aria-label="Reconstrucción giratoria de T02 con las posiciones de las cámaras a su alrededor"></canvas>
@@ -250,6 +253,10 @@ const STEPS = [
           </dl>
         </div>`;
       $("#start").onclick = () => go(1);
+      $("#pipeline").onclick = () => {
+        const p = document.documentElement.dataset.palette;
+        location.href = "pipeline.html" + (p && p !== "original" ? `?paleta=${encodeURIComponent(p)}` : "");
+      };
       const cams = D.camaras.centros.filter((c) => Math.hypot(c[0], c[1]) < 4.5);
       const lens = (ids, color) => ({ pts: cams.filter((c) => ids.includes(c[3])), color, r: 2.4, bounds: true });
       stepCleanup = turntable($("#turn"), [lens([2, 3], css("--camera")), lens([1], css("--tele")), lens([4], css("--accent"))]);
