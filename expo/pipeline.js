@@ -876,7 +876,7 @@ function make3D(f) {
     lines.appendChild(el);
     return el;
   });
-  const S = { r, cams, quads, sph, P, rectPx, k, cam: cams[0], opts: {}, rayAlpha: quads.map(() => 0), dotAlpha: 0, axesAlpha: 0, cardDots: 1, view0: fu.vistas[0] };
+  const S = { r, cams, quads, sph, P, rectPx, k, cam: cams[0], opts: {}, rayAlpha: quads.map(() => 0), dotAlpha: 0, dot0: 0, axesAlpha: 0, cardDots: 1, view0: fu.vistas[0] };
   /* Cada cuadro: la nube y las fotos, y encima (con profundidad, así las fotos de adelante
      los tapan) el cono de cada cámara, los rayos al daño, el punto y los ejes de la torre. */
   const INK = [0.11, 0.17, 0.15], RAY = [1, 0.76, 0.2], AX = { x: [0.89, 0.34, 0.18], y: [0.31, 0.56, 0.23], z: [0.18, 0.5, 0.65] };
@@ -901,7 +901,8 @@ function make3D(f) {
     }
     S.opts.lines = segs;
     S.opts.dots = [{ p: P, color: RAY, alpha: S.dotAlpha, size: 15 }, { p: O, color: [1, 1, 1], alpha: S.axesAlpha, size: 9 },
-      ...quads.map((q, i) => ({ p: q.point, color: RAY, alpha: Math.min(q.alpha, S.rayAlpha[i]) * S.cardDots, size: 11 }))];   // el daño en cada foto
+      ...quads.map((q, i) => ({ p: q.point, color: RAY, size: i ? 11 : 15,                  // el daño en cada foto
+        alpha: Math.max(Math.min(q.alpha, S.rayAlpha[i]) * S.cardDots, i ? 0 : q.alpha * S.dot0) }))];   // en la elegida, siempre
     r.render(cam, S.opts);
     [[AXL, 0, 0], [0, AXL, 0], [0, 0, AXL], [0, 0, 0]].forEach((tip, i) => {
       const p = r.project(cam, tip.map((v) => v * (i < 3 ? 1.12 : 1)));
@@ -924,7 +925,7 @@ async function sceneOrbit(t, f) {
   await S.quads[0].loaded;
   alive(t);
   await tween(350, t, (e) => { S.quads[0].alpha = e; S.draw(); });
-  await tween(200, t, (e) => { S.dotAlpha = e; S.draw(); });
+  await tween(200, t, (e) => { S.dotAlpha = e; S.dot0 = e; S.draw(); });
   const note = put(box("f-note", `<b>${n}</b> fotos del mismo desprendimiento, cada una en su pose`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
   anim(note, [{ opacity: 0 }, { opacity: 1 }], { duration: 400 }, t);
 
@@ -991,7 +992,7 @@ async function sceneRecon(t, f) {
     S.draw();
     await prepareCloud(S, t);
   }
-  S.dotAlpha = 1;
+  S.dotAlpha = 1; S.dot0 = 1;                                     // el punto amarillo sigue marcando el daño en el zoom
   if (!kept) await wait(400, t);
   // Zoom a la foto sobre el daño; en el primer plano la foto se disuelve en la nube
   // (pintada con sus colores, así no se nota el cambio) y desde ahí la cámara se aleja
