@@ -120,20 +120,78 @@ function frustumTrace(color) {
   const pairs = k.map((p) => [c, p]).concat(k.map((p, i) => [p, k[(i + 1) % 4]]));
   return { type: "scatter3d", mode: "lines", ...segments(pairs), line: { color, width: 5 }, hoverinfo: "skip" };
 }
+/* Caja fija centrada en el eje de la torre, con las cámaras cercanas adentro: la torre queda en
+   el medio de la escena y la cámara siempre la mira a ella. */
+const NEAR_CAMS = D.camaras.centros.filter((c) => Math.hypot(c[0], c[1]) < 4.5);
+const BOX = (() => {
+  const P = D.nube.xyz;
+  let x0 = 0, y0 = 0, zt0 = Infinity, zt1 = -Infinity;
+  for (const [x, y, z] of P) { x0 += x; y0 += y; zt0 = Math.min(zt0, z); zt1 = Math.max(zt1, z); }
+  x0 /= P.length; y0 /= P.length;
+  let R = 0, z0 = zt0, z1 = zt1;
+  for (const [x, y, z] of NEAR_CAMS) { R = Math.max(R, Math.hypot(x - x0, y - y0)); z0 = Math.min(z0, z); z1 = Math.max(z1, z); }
+  R *= 1.02;
+  const span = Math.max(2 * R, z1 - z0), az = (z1 - z0) / span;
+  const nz = (z) => ((z - (z0 + z1) / 2) / (z1 - z0)) * az;   // altura → coordenada normalizada de Plotly
+  return { x: [x0 - R, x0 + R], y: [y0 - R, y0 + R], z: [z0, z1], aspect: { x: 2 * R / span, y: 2 * R / span, z: az },
+    mid: nz((zt0 + zt1) / 2), lo: nz(zt0), hi: nz(zt1) };
+})();
+
+/* Vista: gira solo alrededor del eje vertical de la torre, sube y baja por ese eje y se acerca
+   o aleja. La elevación queda fija, así la torre nunca se va de cuadro. */
+const view = { az: 0, el: 0, d: 1, cz: 0 };
+function camera() {
+  const ce = Math.cos(view.el);
+  return { up: { x: 0, y: 0, z: 1 }, center: { x: 0, y: 0, z: view.cz },
+    eye: { x: view.d * ce * Math.cos(view.az), y: view.d * ce * Math.sin(view.az), z: view.cz + view.d * Math.sin(view.el) } };
+}
+let camRaf = 0;
+function moveCamera() {
+  if (camRaf) return;
+  camRaf = requestAnimationFrame(() => { camRaf = 0; if (plotEl._fullLayout) Plotly.relayout(plotEl, { "scene.camera": camera() }); });
+}
+(() => {
+  const pts = new Map();
+  let pinch = 0;
+  const spread = () => { const [a, b] = [...pts.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const zoom = (k) => { view.d = Math.min(2.6, Math.max(0.35, view.d * k)); moveCamera(); };
+  plotEl.addEventListener("pointerdown", (e) => {
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 2) pinch = spread();
+  });
+  addEventListener("pointermove", (e) => {
+    const p = pts.get(e.pointerId);
+    if (!p) return;
+    const dx = e.clientX - p.x, dy = e.clientY - p.y;
+    p.x = e.clientX; p.y = e.clientY;
+    if (pts.size === 2) { const s = spread(); if (pinch) zoom(pinch / s); pinch = s; return; }
+    const h = plotEl.clientHeight || 1;
+    view.az -= (dx / plotEl.clientWidth) * 2 * Math.PI;
+    view.cz = Math.min(BOX.hi, Math.max(BOX.lo, view.cz + (dy / h) * view.d));
+    moveCamera();
+  });
+  const up = (e) => { pts.delete(e.pointerId); pinch = 0; };
+  addEventListener("pointerup", up);
+  addEventListener("pointercancel", up);
+  plotEl.addEventListener("wheel", (e) => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0012)); }, { passive: false });
+})();
+
 function plot3d(traces, eye) {
   stage.dataset.view = "plot";
-  return drawPlot(traces, eye);
+  const flat = Math.hypot(eye.x, eye.y);
+  Object.assign(view, { az: Math.atan2(eye.y, eye.x), el: Math.atan2(eye.z, flat), d: Math.hypot(flat, eye.z), cz: BOX.mid });
+  return drawPlot(traces);
 }
-function drawPlot(traces, eye) {
+function drawPlot(traces) {
   plotEl.removeAllListeners?.("plotly_click");
+  const axis = (range) => ({ visible: false, range, autorange: false });
   const layout = {
     paper_bgcolor: "rgba(0,0,0,0)", margin: { l: 0, r: 0, t: 0, b: 0 }, showlegend: false,
-    scene: { aspectmode: "data", bgcolor: "rgba(0,0,0,0)", dragmode: "orbit",
-      xaxis: { visible: false }, yaxis: { visible: false }, zaxis: { visible: false },
-      camera: { eye, center: { x: 0, y: 0, z: -0.1 } } },
+    scene: { aspectmode: "manual", aspectratio: BOX.aspect, bgcolor: "rgba(0,0,0,0)", dragmode: false,
+      xaxis: axis(BOX.x), yaxis: axis(BOX.y), zaxis: axis(BOX.z), camera: camera() },
     hoverlabel: { font: { family: css("--font"), size: 16 } },
   };
-  pendingPlot = Plotly.react(plotEl, traces, layout, { displayModeBar: false, responsive: true, plotGlPixelRatio: Math.max(2, devicePixelRatio) })
+  pendingPlot = Plotly.react(plotEl, traces, layout, { displayModeBar: false, responsive: true, scrollZoom: false, plotGlPixelRatio: Math.max(2, devicePixelRatio) })
     .then(() => Plotly.Plots.resize(plotEl));
   return pendingPlot;
 }
@@ -234,7 +292,7 @@ const STEPS = [
             <p class="intro">Seguí una foto de dron desde el vuelo hasta el mapa 3D con cada desprendimiento de pintura de la estructura.</p>
             <div class="cta-row">
               <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
-              <button class="cta ghost" id="pipeline">Ejecutar pipeline ${ARROW}</button>
+              <button class="cta ghost" id="pipeline">Realizar inferencia ${ARROW}</button>
             </div>
           </div>
           <figure class="tower-orbit">
@@ -399,10 +457,10 @@ const STEPS = [
     nav: "3D", kicker: "RECONSTRUCCIÓN 3D",
     title: "La torre en 3D",
     lead: "Con todas las fotos, COLMAP calcula desde dónde se sacó cada una y reconstruye la torre como una nube de puntos.",
-    hint: "Arrastrá para girar la torre; pellizcá para acercar",
+    hint: "Arrastrá de costado para girar la torre y hacia arriba o abajo para recorrerla; pellizcá para acercar",
     stats: () => [["Puntos de la torre", fmt(D.nube.puntos)], ["Fotos ubicadas", fmt(T.fotos_registradas), "amber"]],
     render() {
-      const cams = D.camaras.centros;
+      const cams = NEAR_CAMS;
       const colors = { 1: css("--tele"), 2: css("--camera"), 3: css("--camera"), 4: css("--accent") };
       plot3d([
         cloudTrace(),
@@ -442,7 +500,7 @@ const STEPS = [
             { type: "scatter3d", mode: "markers", x: col(F.xyz, 0), y: col(F.xyz, 1), z: col(F.xyz, 2),
               marker: { size: 3.6, color: css("--damage"), line: { color: "#000", width: 1 } }, hoverinfo: "none" });
         }
-        plot3d(traces, all ? { x: 1.1, y: -1.1, z: 0.35 } : { x: 1.25, y: -1.25, z: 0.4 }).then(() => {
+        plot3d(traces, all ? { x: 0.95, y: -0.95, z: 0.3 } : { x: 0.85, y: -0.85, z: 0.25 }).then(() => {
           plotEl.removeAllListeners?.("plotly_click");
           plotEl.on("plotly_click", (ev) => {
             const p = ev.points[0];
