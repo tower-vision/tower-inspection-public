@@ -11,6 +11,9 @@ run_test: false # Test se reserva para la evaluación final.
 batch_size: 1
 grad_accum_steps: 16
 amp_dtype: fp16
+# Reduce memoria durante el backward.
+gradient_checkpointing: true
+eval_masks_head_resolution: false
 multi_scale: false
 expanded_scales: false
 
