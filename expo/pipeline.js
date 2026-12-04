@@ -993,8 +993,9 @@ async function sceneRecon(t, f) {
   }
   S.dotAlpha = 1;
   if (!kept) await wait(400, t);
-  // Un solo movimiento: la foto se disuelve en la nube (la cámara quieta, así no se nota) y,
-  // apenas desaparece, el encuadre se abre y la cámara se aleja hasta ver la torre entera.
+  // Zoom a la foto sobre el daño; en el primer plano la foto se disuelve en la nube
+  // (pintada con sus colores, así no se nota el cambio) y desde ahí la cámara se aleja
+  // hasta ver la torre entera.
   // Solo queda el punto del daño: sin poses, fotos ni ejes, para que se lea la torre.
   const N = window.NUBE, W = S.r.canvas.width, H = S.r.canvas.height;
   const c0 = S.cams[0], T = [N.centro[0], N.centro[1], -2.2];
@@ -1003,18 +1004,37 @@ async function sceneRecon(t, f) {
   const end = orbit(a0), q0 = Fusion3D.toQuat(c0.R), fEnd = H * 0.78, r0 = S.rectPx;
   const look0 = S.P;                                               // al principio mira al daño
   const smooth = (a, b, s) => { const x = Math.min(1, Math.max(0, (s - a) / (b - a))); return x * x * (3 - 2 * x); };
+  // Zoom: la cámara no se mueve, se cierra el encuadre (f crece) y el daño va al centro.
+  const ZOOM = 2.8, [u, v] = S.r.project(c0, look0);
+  const zoomCam = (e) => {
+    const k = lerp(1, ZOOM, e);
+    return { R: c0.R, C: c0.C, f: c0.f * k, px: lerp(u, c0.px, e) - k * (u - c0.px), py: lerp(v, c0.py, e) - k * (v - c0.py) };
+  };
+  // Los puntos crecen con f: de cerca se achican para que la nube no se vea a manchones.
+  const ptZoom = 2.1 / Math.sqrt(ZOOM), cz = zoomCam(1);
+  // Un solo movimiento, sin paradas: entra el zoom, justo en el punto más cercano la foto
+  // se vuelve nube y, sin detenerse, la cámara se aleja hasta ver la torre entera.
+  const IN = 0.3;                                                  // fracción del tiempo que dura el zoom
   let told = false;
-  await tween(4000, t, (s) => {
-    S.quads[0].alpha = 1 - smooth(0, 0.16, s);
-    const e = easeInOut(smooth(0.13, 1, s));
-    if (s > 0.16 && !told) { told = true; caption("Era la torre <br>en 3D", "La misma vista, ahora reconstruida con COLMAP: cada punto de la nube está en su lugar en el espacio, y el desprendimiento queda ubicado sobre la torre."); }
-    S.opts.rect = [lerp(r0[0], 0, e), lerp(r0[1], 0, e), lerp(r0[2], W, e), lerp(r0[3], H, e)];
-    S.opts.mix = e;
+  await tween(5000, t, (s) => {
+    S.quads[0].alpha = 1 - smooth(IN - 0.12, IN + 0.08, s);        // la foto se disuelve alrededor del máximo zoom
+    if (s > IN && !told) { told = true; caption("Era la torre <br>en 3D", "La misma vista, ahora reconstruida con COLMAP: cada punto de la nube está en su lugar en el espacio, y el desprendimiento queda ubicado sobre la torre."); }
+    if (s <= IN) {                                                 // acercándose: la cámara quieta, se cierra el encuadre
+      const z = easeInOut(s / IN);
+      S.opts.scale = lerp(2.1, ptZoom, z); S.opts.clip = r0;
+      S.draw(zoomCam(z));
+      return;
+    }
+    const e = easeInOut((s - IN) / (1 - IN));                      // alejándose desde el primer plano
+    const rect = [lerp(r0[0], 0, e), lerp(r0[1], 0, e), lerp(r0[2], W, e), lerp(r0[3], H, e)];
+    S.opts.rect = rect; S.opts.clip = e < 0.999 ? rect : null;
+    S.opts.mix = e; S.opts.scale = lerp(ptZoom, 2.1, e);
     // La cámara viaja mirando siempre hacia la torre: el blanco pasa del daño al centro.
     const C = c0.C.map((v, i) => lerp(v, end.C[i], e)), aim = look0.map((v, i) => lerp(v, T[i], e));
     const q = e < 1e-4 ? q0 : Fusion3D.slerp(q0, Fusion3D.toQuat(Fusion3D.lookAt(C, aim)), Math.min(1, e * 1.6));
-    S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(c0.f, fEnd, e), px: c0.px, py: lerp(c0.py, H / 2, e) });
+    S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(cz.f, fEnd, e), px: lerp(cz.px, c0.px, e), py: lerp(cz.py, H / 2, e) });
   }, (s) => s);
+  S.opts.clip = null;
   const label = put(box("f-note", `desprendimiento visto en <b>${fu.fotos}</b> fotos`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
   anim(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 500 }, t);
   // El giro arranca de a poco, así no hay tirón al terminar el alejamiento.

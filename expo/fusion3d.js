@@ -251,12 +251,18 @@
     }
 
     /* opts: cloud (opacidad de la nube), mix (0: colores de la foto, 1: los propios),
-       rect (zona del lienzo donde se ve la nube), scale (tamaño de los puntos), edge. */
+       rect (zona del lienzo donde se ve la nube), scale (tamaño de los puntos), edge,
+       clip (recorta todo el cuadro —nube, fotos y líneas— a ese rectángulo). */
     render(cam, opts = {}) {
       const gl = this.gl, W = this.canvas.width, H = this.canvas.height;
       gl.viewport(0, 0, W, H);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      if (opts.clip) {                                               // en GL la y crece hacia arriba
+        const [x0, y0, x1, y1] = opts.clip.map(Math.round);
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(x0, H - y1, Math.max(0, x1 - x0), Math.max(0, y1 - y0));
+      }
       gl.enable(gl.DEPTH_TEST);
       gl.depthFunc(gl.LEQUAL);
       gl.enable(gl.BLEND);
@@ -307,6 +313,7 @@
       }
       gl.depthMask(true);
       if (opts.lines?.length || opts.dots?.length) this.drawLines(cam, opts.lines || [], opts.dots || []);
+      gl.disable(gl.SCISSOR_TEST);
     }
 
     /* lines: {a, b, color [r,g,b], alpha, width (px)}; dots: {p, color, alpha, size (px)}. */
