@@ -1,12 +1,14 @@
-"""Gráficos de los experimentos de segmentación de estructura."""
+"""Visualizaciones de los experimentos de segmentación y detección."""
 
 import random
+import re
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from IPython.display import display
+from matplotlib.lines import Line2D
 from matplotlib.patches import Patch, Polygon
 from matplotlib.ticker import MaxNLocator, PercentFormatter
 from PIL import Image
@@ -54,7 +56,7 @@ _YOLO_COLORS = {
 }
 
 
-def _style_yolo_axis(ax, grid_axis="y"):
+def _style_metric_axis(ax, grid_axis="y"):
     """Estilo común de las comparaciones, sin cambiar los gráficos del EDA."""
     ax.set_facecolor("#f7f9fc")
     ax.set_axisbelow(True)
@@ -101,7 +103,7 @@ def _plot_yolo_losses(runs, losses, smooth):
     ):
         for col, (loss, title) in enumerate(losses):
             ax = axes[row, col]
-            _style_yolo_axis(ax)
+            _style_metric_axis(ax)
             for name, run in runs.items():
                 history = run["history"]
                 values = history[f"{split}/{loss}_loss"]
@@ -198,7 +200,7 @@ def _plot_yolo_metrics(runs, target, title, checkpoint_label="best.pt", split="v
     )
     colors = [_YOLO_COLORS[name] for name in metrics.index]
     for ax, metric in zip(axes.flat, columns):
-        _style_yolo_axis(ax, grid_axis="x")
+        _style_metric_axis(ax, grid_axis="x")
         values = metrics[metric]
         bars = ax.barh(metrics.index, values, height=0.5, color=colors)
         ax.bar_label(
@@ -383,3 +385,274 @@ def plot_segmentation_predictions(
             fontsize=9, color="#0f766e" if count else "#64748b",
         )
     plt.show()
+
+
+_RUN_START = re.compile(r"^Ejecutando (\S+) \(center_detection\)\s*$", re.MULTILINE)
+_RUN_END = re.compile(r"^Mejor checkpoint:\s+(\S+/best\.pt)\s*$", re.MULTILINE)
+_NUMBER = r"[0-9.eE+-]+"
+_EPOCH = re.compile(
+    rf"^Epoch (\d+)/\d+\s+lr={_NUMBER}\s+train=({_NUMBER})"
+    rf"\s+val=({_NUMBER})\s+f1=({_NUMBER})\s+fp/image=({_NUMBER})\s*$",
+    re.MULTILINE,
+)
+
+
+def load_center_voting_histories(suite_dir: Path) -> dict[str, pd.DataFrame]:
+    """Lee el log común y los logs opcionales junto a cada best.pt local."""
+    histories = {}
+    logs = [suite_dir / "training.log", *sorted(suite_dir.glob("*/training.log"))]
+    for log in logs:
+        if not log.is_file():
+            continue
+        sections = _RUN_START.split(log.read_text(errors="replace"))[1:]
+        for name, section in zip(sections[::2], sections[1::2]):
+            checkpoint = _RUN_END.search(section)
+            if checkpoint is None or Path(checkpoint[1]).parent.name != name:
+                continue
+            if not (suite_dir / name / "best.pt").is_file():
+                continue
+            history = pd.DataFrame(
+                [(int(epoch), *map(float, values)) for epoch, *values in _EPOCH.findall(section)],
+                columns=["Época", "Loss train", "Loss val", "F1", "FP por recorte"],
+            ).set_index("Época")
+            if history.empty or history.index.tolist() != list(range(1, len(history) + 1)):
+                raise ValueError(f"Historial incompleto o con épocas repetidas para {name} en {log}")
+            histories[name] = history
+    if not histories:
+        raise FileNotFoundError(f"No se encontraron corridas completas con best.pt en {suite_dir}")
+    return histories
+
+
+def summarize_center_voting_runs(histories: dict[str, pd.DataFrame]) -> pd.DataFrame:
+    """Resume la época con mayor F1 registrado y menor pérdida en caso de empate."""
+    rows = []
+    for name, history in histories.items():
+        best = history.sort_values(["F1", "Loss val"], ascending=[False, True]).iloc[0]
+        rows.append({
+            "Experimento": name,
+            "Épocas": int(history.index[-1]),
+            "Mejor época": int(best.name),
+            "F1": best["F1"],
+            "FP por recorte": best["FP por recorte"],
+        })
+    summary = pd.DataFrame(rows).set_index("Experimento").sort_values("F1", ascending=False)
+    baseline = "00_resnet18_baseline"
+    if baseline in summary.index:
+        summary["Δ F1 vs. baseline (pp)"] = (summary["F1"] - summary.at[baseline, "F1"]) * 100
+    return summary
+
+
+_CENTER_VOTING_LABELS = {
+    "00_resnet18_baseline": "ResNet18 base",
+    "01_resnet18_synthetic_25": "ResNet18 + sintéticos",
+    "02_resnet18_augmentations": "ResNet18 + aumentos",
+    "03_resnet18_focal_gamma_0": "ResNet18 · gamma = 0",
+    "04_resnet18_layer3_layer4": "ResNet18 · capas 3 y 4",
+    "05_regnet_y_1_6gf_baseline": "RegNet-Y 1.6GF",
+    "06_resnet18_scale_only": "ResNet18 · solo escala",
+    "07_resnet18_heads_only": "ResNet18 · solo cabezas",
+}
+_CENTER_VOTING_COLORS = (
+    "#475569", "#0f766e", "#2563eb", "#b45309",
+    "#7e22ce", "#be185d", "#0369a1", "#78350f",
+)
+_CENTER_VOTING_MARKERS = (
+    ("Acierto", "o", "#4ade80"),
+    ("Falso positivo", "o", "#fb7185"),
+    ("Centro omitido", "+", "#fde047"),
+)
+
+
+def _center_voting_label(name):
+    return _CENTER_VOTING_LABELS.get(name, name.replace("_", " "))
+
+
+def style_center_voting_summary(summary):
+    """Formatea el ranking y resalta los mejores resultados de cada métrica."""
+    return (
+        summary.rename(index=_center_voting_label)
+        .style.format({
+            "F1": "{:.2%}",
+            "FP por recorte": "{:.2f}",
+            "Δ F1 vs. baseline (pp)": "{:+.2f}",
+        })
+        .highlight_max(subset=["F1"], props="font-weight: bold; color: #0f766e;")
+        .highlight_min(subset=["FP por recorte"], props="font-weight: bold; color: #0f766e;")
+        .set_properties(**{"padding": "5px 10px"})
+    )
+
+
+def plot_center_voting_comparison(histories, summary):
+    """Grafica el F1 por época y los falsos positivos de cada mejor época."""
+    fig, (curve, tradeoff) = plt.subplots(1, 2, figsize=(12, 4.8))
+    fig.subplots_adjust(bottom=0.27, wspace=0.30)
+    for i, name in enumerate(sorted(histories)):
+        history = histories[name]
+        best = summary.loc[name]
+        color = _CENTER_VOTING_COLORS[i % len(_CENTER_VOTING_COLORS)]
+        curve.plot(history.index, history["F1"], color=color, label=_center_voting_label(name))
+        curve.scatter(best["Mejor época"], best["F1"], color=color, s=35, zorder=3)
+        tradeoff.scatter(
+            best["FP por recorte"], best["F1"], color=color, edgecolors="white",
+            linewidths=0.8, s=80, zorder=3,
+        )
+
+    for ax in (curve, tradeoff):
+        _style_metric_axis(ax)
+    curve.set(title="F1 por época", xlabel="Época", ylabel="F1 de validación")
+    curve.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    curve.xaxis.set_major_locator(MaxNLocator(integer=True))
+    tradeoff.set(
+        title="F1 y falsos positivos en la mejor época",
+        xlabel="Falsos positivos por recorte", ylabel="F1 de validación",
+    )
+    tradeoff.xaxis.set_major_locator(MaxNLocator(6))
+    tradeoff.yaxis.set_major_locator(MaxNLocator(5))
+    tradeoff.yaxis.set_major_formatter(PercentFormatter(1, decimals=1))
+    fig.legend(
+        *curve.get_legend_handles_labels(), loc="lower center",
+        ncols=3, frameon=False, fontsize=9, bbox_to_anchor=(0.5, 0.025),
+    )
+    plt.show()
+    return fig
+
+
+def _sample_center_voting(items, n, seed):
+    if not items or (n is not None and n < 1):
+        raise ValueError("Se necesita al menos una foto para evaluar Center Voting.")
+    if n is None or n >= len(items):
+        return items
+    indices = np.random.default_rng(seed).choice(len(items), n, replace=False)
+    return [items[index] for index in indices]
+
+
+def predict_center_voting_samples(model, cropper, samples, confidence, merge_radius, *, n=None, seed=42):
+    """Predice centros en todas las fotos o en una muestra reproducible."""
+    from tqdm.auto import tqdm
+
+    from src.models.center_detection.inference import detect_centers
+
+    return [
+        (photo, truth, tower, detect_centers(model, photo, cropper, confidence, merge_radius))
+        for photo, truth, tower in tqdm(_sample_center_voting(samples, n, seed), desc="Fotos", unit="foto")
+    ]
+
+
+def plot_center_voting_predictions(predictions, confidence, match_radius, *, title, n=None, seed=42):
+    """Muestra aciertos, falsos positivos y omisiones, con sus recuentos por foto."""
+    from src.utils.points import match_points
+
+    sample = _sample_center_voting(predictions, n, seed)
+    columns = min(3, len(sample))
+    rows = (len(sample) + columns - 1) // columns
+    fig, axes = plt.subplots(
+        rows, columns, figsize=(4.25 * columns, 3.65 * rows + 0.7), squeeze=False,
+    )
+    fig.subplots_adjust(
+        left=0.035, right=0.965, bottom=0.025,
+        top=1 - 1.2 / fig.get_figheight(), hspace=0.28, wspace=0.1,
+    )
+    fig.suptitle(title, fontsize=16, fontweight="bold", y=1 - 0.18 / fig.get_figheight())
+    fig.legend(
+        handles=[
+            Line2D([], [], marker=marker, linestyle="none", markerfacecolor="none",
+                   markeredgecolor=color, markeredgewidth=1.5, label=label)
+            for label, marker, color in _CENTER_VOTING_MARKERS
+        ],
+        loc="upper center", bbox_to_anchor=(0.5, 1 - 0.55 / fig.get_figheight()),
+        ncols=3, fontsize=9, frameon=False,
+    )
+    for ax in axes.flat:
+        ax.axis("off")
+
+    details = []
+    for ax, (photo, truth, tower, detections) in zip(axes.flat, sample):
+        points = detections.loc[detections["confidence"] >= np.float32(confidence), ["x", "y"]].to_numpy()
+        result = match_points(points, truth, match_radius)
+        matched_points = np.zeros(len(points), dtype=bool)
+        matched_truth = np.zeros(len(truth), dtype=bool)
+        for predicted, annotated, _ in result["pairs"]:
+            matched_points[predicted] = True
+            matched_truth[annotated] = True
+
+        with Image.open(photo) as source:
+            image = source.convert("RGB")
+            width, height = image.size
+            image.thumbnail((850, 850))
+        ax.imshow(image, extent=(-0.5, width - 0.5, height - 0.5, -0.5))
+        groups = (points[matched_points], points[~matched_points], truth[~matched_truth])
+        for coords, (_, marker, color) in zip(groups, _CENTER_VOTING_MARKERS):
+            kwargs = {"facecolors": "none", "edgecolors": color} if marker == "o" else {"color": color}
+            ax.scatter(*coords.T, marker=marker, linewidths=1, s=19, **kwargs)
+        ax.set(xlim=(-0.5, width - 0.5), ylim=(height - 0.5, -0.5))
+        tp, fp, fn = (result[key] for key in ("tp", "fp", "fn"))
+        ax.set_title(f"{tower} · {photo.name}\nVP {tp}   FP {fp}   FN {fn}", fontsize=8.5, color="#334155")
+        details.append({"Foto": photo.name, "Torre": tower, "VP": tp, "FP": fp, "FN": fn})
+
+    plt.show()
+    return pd.DataFrame(details)
+
+
+def _add_center_voting_metrics(counts):
+    tp, fp, fn = (counts[key] for key in ("VP", "FP", "FN"))
+    return counts.assign(
+        Precisión=(tp / (tp + fp)).fillna(0),
+        Recall=(tp / (tp + fn)).fillna(0),
+        F1=(2 * tp / (2 * tp + fp + fn)).fillna(0),
+    )
+
+
+def summarize_center_voting_predictions(groups):
+    """Calcula las métricas a partir del total de aciertos y errores por grupo."""
+    totals = {
+        split: {"Fotos": len(details), **details[["VP", "FP", "FN"]].sum().to_dict()}
+        for split, details in groups.items()
+    }
+    return _add_center_voting_metrics(pd.DataFrame.from_dict(totals, orient="index"))
+
+
+def evaluate_center_voting_thresholds(predictions, thresholds, match_radius):
+    """Evalúa varios umbrales sobre las detecciones fusionadas al mínimo."""
+    from scipy.sparse.csgraph import maximum_bipartite_matching
+    from scipy.spatial import cKDTree
+
+    totals = np.zeros((len(thresholds), 3), dtype=int)
+    for _, truth, _, detections in predictions:
+        points = detections[["x", "y"]].to_numpy(dtype=float)
+        scores = detections["confidence"].to_numpy(dtype=np.float32)
+        adjacency = cKDTree(truth).sparse_distance_matrix(
+            cKDTree(points), match_radius, output_type="coo_matrix",
+        ).tocsr()
+        adjacency.data[:] = 1  # Conserva también los pares de distancia cero.
+        photo_counts = {}
+        for i, threshold in enumerate(thresholds):
+            keep = scores >= np.float32(threshold)
+            count = int(keep.sum())
+            if count not in photo_counts:
+                # El F1 solo necesita el máximo número de pares, no sus distancias.
+                pairs = maximum_bipartite_matching(adjacency[:, keep], perm_type="column")
+                tp = int(np.count_nonzero(pairs >= 0))
+                photo_counts[count] = tp, count - tp, len(truth) - tp
+            totals[i] += photo_counts[count]
+
+    counts = pd.DataFrame(
+        totals, columns=["VP", "FP", "FN"], index=pd.Index(thresholds, name="Confianza"),
+    )
+    return _add_center_voting_metrics(counts)
+
+
+def plot_center_voting_thresholds(sweep):
+    """Grafica las métricas y devuelve el umbral con mayor F1."""
+    best_confidence = sweep["F1"].sort_index(ascending=False).idxmax()
+    fig, ax = plt.subplots(figsize=(9, 4), layout="constrained")
+    _style_metric_axis(ax)
+    for metric, color in (("Precisión", "#2563eb"), ("Recall", "#b45309"), ("F1", "#0f766e")):
+        ax.plot(sweep.index, sweep[metric], color=color, label=metric, linewidth=2)
+    ax.axvline(best_confidence, color="#64748b", linestyle="--", linewidth=1)
+    ax.scatter(best_confidence, sweep.at[best_confidence, "F1"], color="#0f766e", zorder=3)
+    ax.set(xlabel="Confianza mínima", ylabel="Métrica", title="Sensibilidad al umbral de confianza")
+    ax.yaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.xaxis.set_major_formatter(PercentFormatter(1, decimals=0))
+    ax.legend(title=f"Mayor F1 con {best_confidence:.0%} de confianza", frameon=False)
+    plt.show()
+    return best_confidence

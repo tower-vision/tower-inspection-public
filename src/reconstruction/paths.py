@@ -39,4 +39,14 @@ def t02_reconstruction(raw: Path, results: Path) -> T02Reconstruction:
             return T02Reconstruction(
                 local / "sparse" / str(model_id), surface / "mvs/fused.ply", surface
             )
+    legacy_dense = results / "T02_dense_all"
+    legacy_surface = results / "T02_tower_mesh"
+    if (
+        not (surface / "cleaned.ply").is_file()
+        and (legacy_dense / "sparse/0").is_dir()
+        and (legacy_surface / "cleaned.ply").is_file()
+    ):
+        return T02Reconstruction(
+            legacy_dense / "sparse/0", legacy_dense / "fused.ply", legacy_surface
+        )
     return T02Reconstruction(published / "sparse/0", published / "fused.ply", surface)
