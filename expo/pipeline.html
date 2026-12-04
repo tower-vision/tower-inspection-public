@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="es-AR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#ffffff">
+  <title>Tower Vision · Ejecutar pipeline</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="pipeline.css">
+</head>
+<body>
+<main class="app pipe" id="app">
+  <header class="top">
+    <a class="brand" id="home" href="index.html" aria-label="Tower Vision, volver al inicio">
+      <img src="logo.svg" width="112" height="78" alt="">
+      <span>Tower<span class="brand-light">Vision</span></span>
+    </a>
+    <div class="chip-wrap">
+      <a class="nav" id="back" href="index.html">Volver al inicio</a>
+      <span class="chip">Torre T02</span>
+    </div>
+  </header>
+
+  <section class="fichero" id="fichero" aria-label="Fichero de fotos del vuelo" aria-roledescription="fichero">
+    <div class="deck" id="deck"></div>
+  </section>
+
+  <section class="shown" id="shown" aria-live="polite" aria-label="Foto elegida">
+    <div class="shown-frame" id="frame">
+      <p class="shown-empty" id="empty">Tocá una foto del fichero<br>para verla acá</p>
+      <img class="shown-img" id="shown-img" alt="" hidden>
+    </div>
+    <div class="shown-bar" id="bar" hidden>
+      <div class="view-meta" id="view-meta"></div>
+      <button class="cta" id="run" type="button">Ejecutar pipeline
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      </button>
+    </div>
+  </section>
+
+  <!-- El pipeline sobre la foto elegida: segmentación, recortes, detección y 2D → 3D (escenas en pipeline.js). -->
+  <section class="film" id="film" aria-label="El pipeline sobre la foto elegida" hidden>
+    <div class="film-stage" id="film-stage">
+      <div class="film-world" id="film-world"></div>
+      <svg class="film-lines" id="film-lines" viewBox="0 0 1600 720" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="film-caption">
+        <p class="film-kicker" id="film-kicker">Etapa 1 · Segmentación</p>
+        <h2 class="film-title" id="film-title"></h2>
+        <p class="film-text" id="film-text"></p>
+      </div>
+      <p class="film-formula" id="film-formula"></p>
+    </div>
+    <div class="film-bar">
+      <ol class="film-chapters" id="film-chapters" aria-label="Capítulos"></ol>
+      <div class="actions">
+        <button class="nav film-btn" id="film-pause" type="button">Pausa</button>
+        <button class="nav film-btn" id="film-exit" type="button">Volver al fichero</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="title">
+    <p class="eyebrow" id="eyebrow">Ejecutar pipeline</p>
+    <h1 id="title">Elegí una foto <em>del vuelo.</em></h1>
+    <p class="lead" id="lead">Recorré el fichero con la rueda y tocá una foto para verla en el centro.</p>
+    <p class="hint wheel-hint" id="wheel-hint">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="3" width="10" height="18" rx="5" stroke="currentColor" stroke-width="1.6" fill="none"/><path d="M12 7v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      Rueda hacia adelante: siguiente · hacia atrás: anterior
+    </p>
+  </section>
+</main>
+<script src="data/pipeline.js"></script>
+<script src="fusion3d.js"></script>
+<script src="pipeline.js"></script>
+</body>
+</html>
