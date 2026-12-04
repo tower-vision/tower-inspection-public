@@ -51,7 +51,7 @@ class CenterTrainer:
         """Entrena una época y promedia la pérdida por imagen."""
         self.model.train()
         total_loss = 0.0
-        dataset_size = len(dataloader.dataset)
+        epoch_size = len(dataloader.sampler)
         batches = iter(dataloader)
         samples_per_step = dataloader.batch_size * self.accumulate
 
@@ -59,7 +59,7 @@ class CenterTrainer:
             self.optimizer.zero_grad(set_to_none=True)
             # El último grupo también se normaliza por sus imágenes reales.
             group_size = min(
-                samples_per_step, dataset_size - start * dataloader.batch_size
+                samples_per_step, epoch_size - start * dataloader.batch_size
             )
             for batch in islice(batches, self.accumulate):
                 batch_size = len(batch[0])
@@ -74,7 +74,7 @@ class CenterTrainer:
             self.optimizer.step()
 
         self.optimizer.zero_grad(set_to_none=True)
-        return total_loss / dataset_size
+        return total_loss / epoch_size
 
     @torch.no_grad()
     def val_loop(self, dataloader: DataLoader) -> float:
@@ -204,6 +204,8 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         "color_jitter": 0,
         "augmentations": None,
         "synthetic_data": None,
+        "synthetic_fraction": None,
+        "match_real_epoch_size": False,
         "validation": True,
         "balance_towers": True,
         "warmup_epochs": 0,
@@ -234,6 +236,8 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         color_jitter=config["color_jitter"],
         augmentations=config["augmentations"],
         synthetic_data=config["synthetic_data"],
+        synthetic_fraction=config["synthetic_fraction"],
+        match_real_epoch_size=config["match_real_epoch_size"],
         validation=config["validation"],
         balance_towers=config["balance_towers"],
     )

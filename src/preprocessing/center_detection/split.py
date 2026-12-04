@@ -32,11 +32,28 @@ def load_center_samples(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray, str | None]]:
-    """Carga las fotos, los centros XY y las torres de una partición del JSONL.
+    """Carga las fotos, los centros XY y las torres de una partición del JSONL."""
+    return [
+        (path, points, tower_id)
+        for path, points, tower_id, _ in load_center_samples_with_source(
+            data, split, images_dir=images_dir, required=required
+        )
+    ]
+
+
+def load_center_samples_with_source(
+    data: Path | str,
+    split: str,
+    *,
+    images_dir: Path | None = None,
+    required: bool = True,
+) -> list[tuple[Path, np.ndarray, str | None, str]]:
+    """Carga también el origen de cada imagen de la partición.
 
     Usa el split registrado en el manifiesto y excluye las torres configuradas.
     Resuelve las rutas respecto de image_root, salvo que se indique images_dir.
     Rechaza imágenes faltantes o repetidas y centros fuera de sus dimensiones.
+    Los registros anteriores al campo source se consideran reales.
     """
     splits = {"train", "val", "test"}
     if split not in splits:
@@ -110,7 +127,7 @@ def load_center_samples(
                 raise FileNotFoundError(
                     f"No se encontró la imagen de {location}: {image}"
                 )
-            samples[image] = (image, points, tower_id)
+            samples[image] = (image, points, tower_id, row.get("source", "real"))
 
     if required and not samples:
         raise ValueError(f"{manifest} no contiene imágenes para el split {split!r}")

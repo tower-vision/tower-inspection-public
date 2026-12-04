@@ -27,6 +27,8 @@ def train(
     config.pop("task", None)
     config.pop("cropping", None)
     options = {}
+    if "backbone" in config:
+        options["backbone"] = config.pop("backbone")
     if "backbone_mode" in config:
         torch.manual_seed(config.get("seed", 42))
         options["backbone_mode"] = config.pop("backbone_mode")

@@ -1,10 +1,12 @@
 task: center_detection
 data: data/annotations/center_detection/metadata_center.jsonl
 cropping: config/crops/config.yaml
-synthetic_data: null # Referencia con reales. Para sumar sintéticas, indicar su manifiesto JSONL.
+synthetic_data: null
+synthetic_fraction: null
 project: artifacts/center_detection
-name: resnet18_layer4_1024
+backbone: resnet18
 backbone_mode: layer4
+augmentations: {}
 
 # Configuración de la corrida con recortes nativos de 1024 px.
 imgsz: 1024
@@ -22,24 +24,6 @@ grad_clip: 5.0
 focal_gamma: 2.0
 offset_weight: 1.5
 seed: 42
-
-# Primero se mueven imagen y centros. Después se modifica solo la imagen.
-augmentations:
-  Affine:
-    rotate: [-5, 5]
-    translate_percent: [-0.03, 0.03]
-    fill: [114, 114, 114]
-    p: 0.5
-  ColorJitter:
-    brightness: 0.15
-    contrast: 0.15
-    saturation: 0.10
-    hue: 0.02
-    p: 0.5
-  GaussianBlur:
-    blur_limit: [3, 5]
-    sigma_limit: [0.3, 1.2]
-    p: 0.2
 
 # Radios en píxeles a escala original.
 validation: true

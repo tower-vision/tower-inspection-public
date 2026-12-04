@@ -11,7 +11,8 @@ from torch import Tensor
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
-from src.preprocessing.center_detection import load_center_samples, load_center_split
+from src.preprocessing.center_detection import load_center_split
+from src.preprocessing.center_detection.split import load_center_samples_with_source
 from src.utils.augmentations import build_albumentations
 
 from .center_voting_detector import _image_tensor
@@ -33,7 +34,7 @@ class CenterDataset(Dataset):
         self.samples = samples
         self.imgsz = imgsz
         self.stride = stride
-        
+
         if augmentations is None:
             # Compatibilidad con recetas anteriores al bloque augmentations.
             augmentations = {}
@@ -130,25 +131,60 @@ class CenterDataModule:
         color_jitter: float = 0,
         augmentations: dict[str, dict] | None = None,
         synthetic_data: Path | str | None = None,
+        synthetic_fraction: float | None = None,
+        match_real_epoch_size: bool = False,
         validation: bool = True,
         balance_towers: bool = True,
     ) -> None:
-        train_samples = load_center_samples(data, "train")
+        if synthetic_fraction is not None and (
+            type(synthetic_fraction) not in (int, float)
+            or not 0 <= synthetic_fraction <= 1
+        ):
+            raise ValueError("synthetic_fraction debe estar entre 0 y 1")
+
+        train_samples = load_center_samples_with_source(data, "train")
         val_samples = load_center_split(data, "val") if validation else None
         if synthetic_data:
-            train_samples.extend(load_center_samples(synthetic_data, "train"))
+            train_samples.extend(
+                (path, points, tower_id, "synthetic")
+                for path, points, tower_id, _ in load_center_samples_with_source(
+                    synthetic_data, "train"
+                )
+            )
 
-        towers = [tower_id for _, _, tower_id in train_samples]
+        towers = [tower_id for _, _, tower_id, _ in train_samples]
         counts = Counter(towers)
-        self.train_sampler = None
+        weights = None
         if balance_towers and len(counts) > 1 and None not in counts:
+            weights = [1 / counts[tower_id] for tower_id in towers]
+
+        sources = [source == "synthetic" for _, _, _, source in train_samples]
+        if synthetic_fraction is not None and any(sources) and not all(sources):
+            weights = weights or [1.0] * len(train_samples)
+            totals = Counter()
+            for source, weight in zip(sources, weights):
+                totals[source] += weight
+            fractions = {False: 1 - synthetic_fraction, True: synthetic_fraction}
+            weights = [
+                weight * fractions[source] / totals[source]
+                for source, weight in zip(sources, weights)
+            ]
+
+        self.train_sampler = None
+        epoch_size = len(train_samples)
+        if match_real_epoch_size and any(sources):
+            epoch_size = sources.count(False)
+            if not epoch_size:
+                raise ValueError("match_real_epoch_size requiere recortes reales")
+            weights = weights or [1.0] * len(train_samples)
+        if weights is not None:
             self.train_sampler = WeightedRandomSampler(
-                [1 / counts[tower_id] for tower_id in towers],
-                num_samples=len(train_samples),
+                weights,
+                num_samples=epoch_size,
                 replacement=True,
             )
         self.train_dataset = CenterDataset(
-            [(path, points) for path, points, _ in train_samples],
+            [(path, points) for path, points, _, _ in train_samples],
             imgsz,
             stride,
             fliplr=fliplr,

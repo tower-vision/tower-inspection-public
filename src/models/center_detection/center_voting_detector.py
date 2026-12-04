@@ -7,7 +7,12 @@ from PIL import Image
 from scipy.spatial import cKDTree
 from torch import Tensor, nn
 from torch.nn import functional as F
-from torchvision.models import ResNet18_Weights, resnet18
+from torchvision.models import (
+    RegNet_Y_1_6GF_Weights,
+    ResNet18_Weights,
+    regnet_y_1_6gf,
+    resnet18,
+)
 from torchvision.transforms.functional import normalize, to_tensor
 
 from src.preprocessing.center_detection import load_center_split
@@ -30,46 +35,67 @@ def _image_tensor(image: Image.Image, imgsz: int | None) -> Tensor:
 
 
 class CenterVotingDetector(nn.Module, BaseCenterDetector):
-    """Detector de una clase con ResNet18 y fusión multiescala a stride 4."""
+    """Detector de una clase con fusión multiescala a stride 4."""
 
     stride = 4
 
     def __init__(
         self,
-        weights: ResNet18_Weights | None = None,
+        weights: (
+            ResNet18_Weights | RegNet_Y_1_6GF_Weights | Literal["imagenet"] | None
+        ) = None,
         *,
-        backbone_mode: Literal["frozen", "layer4", "all"] | None = None,
+        backbone: str = "resnet18",
+        backbone_mode: Literal["frozen", "layer4", "layer3", "all"] | None = None,
     ) -> None:
-        """Por defecto congela la ResNet18 preentrenada.
+        """Por defecto congela el backbone preentrenado.
 
         Con weights=None el encoder arranca entrenable. backbone_mode permite
-        elegir qué bloques ajustar: ninguno, solo layer4 o todo el encoder.
+        congelarlo o ajustar la última etapa, las dos últimas o todo el encoder.
         """
         super().__init__()
         if backbone_mode is None:
             backbone_mode = "frozen" if weights is not None else "all"
-        if backbone_mode not in ("frozen", "layer4", "all"):
-            raise ValueError("backbone_mode debe ser frozen, layer4 o all")
+        if backbone_mode not in ("frozen", "layer4", "layer3", "all"):
+            raise ValueError("backbone_mode debe ser frozen, layer4, layer3 o all")
 
-        encoder = resnet18(weights=weights)
-        self.stem = nn.Sequential(
-            encoder.conv1, encoder.bn1, encoder.relu, encoder.maxpool
-        )
-        self.layer1 = encoder.layer1
-        self.layer2 = encoder.layer2
-        self.layer3 = encoder.layer3
-        self.layer4 = encoder.layer4
-        backbone = (self.stem, self.layer1, self.layer2, self.layer3, self.layer4)
+        if backbone == "resnet18":
+            encoder = resnet18(
+                weights=ResNet18_Weights.DEFAULT if weights == "imagenet" else weights
+            )
+            self.stem = nn.Sequential(
+                encoder.conv1, encoder.bn1, encoder.relu, encoder.maxpool
+            )
+            self.layer1 = encoder.layer1
+            self.layer2 = encoder.layer2
+            self.layer3 = encoder.layer3
+            self.layer4 = encoder.layer4
+            stage_channels = (64, 128, 256, 512)
+
+        elif backbone == "regnet_y_1_6gf":
+            encoder = regnet_y_1_6gf(
+                weights=(
+                    RegNet_Y_1_6GF_Weights.DEFAULT if weights == "imagenet" else weights
+                )
+            )
+            self.stem = encoder.stem
+            self.layer1, self.layer2, self.layer3, self.layer4 = encoder.trunk_output
+            stage_channels = (48, 120, 336, 888)
+        else:
+            raise ValueError("backbone debe ser resnet18 o regnet_y_1_6gf")
+
+        blocks = (self.stem, self.layer1, self.layer2, self.layer3, self.layer4)
         self._frozen_backbone = {
-            "frozen": backbone,
-            "layer4": backbone[:-1],
+            "frozen": blocks,
+            "layer4": blocks[:-1],
+            "layer3": blocks[:-2],
             "all": (),
         }[backbone_mode]
         for block in self._frozen_backbone:
             block.requires_grad_(False).eval()
 
         self.laterals = nn.ModuleList(
-            nn.Conv2d(channels, 128, kernel_size=1) for channels in (64, 128, 256, 512)
+            nn.Conv2d(channels, 128, kernel_size=1) for channels in stage_channels
         )
         self.refine = nn.Sequential(
             nn.Conv2d(128, 128, kernel_size=3, padding=1),
