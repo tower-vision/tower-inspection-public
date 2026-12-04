@@ -942,18 +942,24 @@ async function sceneOrbit(t, f) {
     const az = s0.az + 2 * Math.PI * easeInOut(s), el = lerp(s0.el, elO, out), rr = lerp(s0.r, rO, out);
     const C = [P[0] + rr * Math.cos(el) * Math.cos(az), P[1] + rr * Math.cos(el) * Math.sin(az), P[2] + rr * Math.sin(el)];
     const q = Fusion3D.slerp(q0, Fusion3D.toQuat(Fusion3D.lookAt(C, [P[0], P[1], P[2] + lift * out])), out);
-    const show = smooth(0.04, 0.18, s) * (1 - smooth(0.8, 0.94, s));
+    const appear = smooth(0.04, 0.18, s), show = appear * (1 - smooth(0.8, 0.94, s));   // rayos y ejes se van al volver
+    // Al volver, el cuadro se cierra sobre el marco de la foto original: las demás fotos
+    // siguen ahí mientras la cámara se acerca y quedan afuera del marco, sin esfumarse.
+    const shut = 1 - smooth(0.8, 1, s), W = S.r.canvas.width, r0 = S.rectPx;
+    S.opts.clip = s > 0.5 ? [lerp(r0[0], 0, shut), lerp(r0[1], 0, shut), lerp(r0[2], W, shut), lerp(r0[3], H, shut)] : null;
     // De lejos las fotos se agrandan para que se vean, pero las cámaras que pasan cerca
     // se achican según su distancia: así no tapan a las demás (y ninguna desaparece).
     S.quads.forEach((qd, i) => {
       const d = Math.hypot(qd.apex[0] - C[0], qd.apex[1] - C[1], qd.apex[2] - C[2]) / rO, near = Math.min(1, d / 0.9);
       qd.scale(lerp(1, (3.8 * near * near * rRef) / S.sph[i].r, out));     // todas del mismo tamaño en el espacio
-      if (i) qd.alpha = show;                                       // siempre visibles: solo cambian de tamaño
+      if (i) qd.alpha = appear;                                     // siempre visibles: solo cambian de tamaño
     });
     S.rayAlpha.fill(show); S.axesAlpha = show;
     if (s > 0.45 && !told) { told = true; caption("Todos apuntan <br>al mismo punto", `Cada foto ve el daño desde otro lado y su rayo cruza la torre en el mismo lugar: ${fu.fotos} detecciones, un solo desprendimiento en 3D.`); }
     S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(c0.f, fO, out), px: c0.px, py: c0.py });
   }, (s) => s);
+  S.quads.forEach((qd, i) => { if (i) qd.alpha = 0; });          // ya quedaron afuera del marco
+  S.opts.clip = S.rectPx;
   S.draw(c0);
   // De vuelta en la original: mientras la foto está quieta se prepara la nube detrás.
   anim(note, [{ opacity: 1 }, { opacity: 0 }], { duration: 400 }, t);
@@ -971,7 +977,7 @@ async function prepareCloud(S, t) {
     S.r.setCloud(window.NUBE);
     if (img) S.r.paintFromPhoto(img, S.view0);
   }
-  S.opts = { cloud: 1, mix: 0, rect: S.rectPx };
+  S.opts = { cloud: 1, mix: 0, rect: S.rectPx, clip: S.rectPx };
   S.draw();
 }
 
