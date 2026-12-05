@@ -1,0 +1,18 @@
+# Misma receta que experiments_control.yaml, pero entrenada con las máscaras rellenas
+# (sin huecos entre barras) de data/revision_rellenas/final. Compararla contra el control
+# mide solo el efecto de las máscaras nuevas.
+#
+#   python scripts/pipelines/run_experiments.py \
+#     --config config/segmentation/experiments_rellenas.yaml --device 0 \
+#     --masks data/revision_rellenas/final
+#
+# Sin --masks entrena con las máscaras viejas de data/raw y pierde el sentido.
+base: base_yolo.yaml
+
+experiments:
+  - name: yolo26m_seg_1056_rellenas_seed42
+    model_name: yolo-seg
+    model: yolo26m-seg.pt
+    fliplr: 0.5
+    augmentations: null
+    save_period: 5
