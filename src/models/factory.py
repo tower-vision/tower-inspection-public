@@ -13,7 +13,6 @@ def create_model(
     device: str | None = None,
     backbone: str | None = None,
     backbone_mode: Literal["frozen", "layer4", "layer3", "all"] | None = None,
-    gradient_checkpointing: bool | None = None,
 ) -> BaseModel:
     """
     Crea un modelo de detección o segmentación con los pesos indicados.
@@ -21,13 +20,12 @@ def create_model(
     Lanza ValueError si el nombre no corresponde a un modelo disponible.
 
     Args:
-        model_name (str): center-voting, yolo-seg o rfdetr-seg.
+        model_name (str): center-voting o yolo-seg.
         weights (Path | str): Ruta o alias de pesos. center-voting admite
             "imagenet", "none" y checkpoints de CenterVotingDetector.save_weights().
-        device (str | None): Dispositivo inicial para RF-DETR y center-voting.
+        device (str | None): Dispositivo inicial para center-voting.
         backbone: resnet18 o regnet_y_1_6gf para center-voting.
         backbone_mode: Bloques entrenables del backbone de center-voting.
-        gradient_checkpointing: Recalcula activaciones durante el backward de RF-DETR.
 
     Returns:
         BaseModel: Detector o segmentador inicializado.
@@ -35,12 +33,6 @@ def create_model(
     options = {}
     if device is not None:
         options["device"] = f"cuda:{device}" if str(device).isdigit() else device
-
-    is_rfdetr = model_name in ("rfdetr-seg", "rfdetr-segmenter", "rfdetr-segmentor")
-    if gradient_checkpointing is not None:
-        if not is_rfdetr:
-            raise ValueError("gradient_checkpointing solo se usa con RF-DETR")
-        options["gradient_checkpointing"] = gradient_checkpointing
 
     if model_name in ("center-voting", "center-voting-det", "center-voting-detector"):
         from . import CenterVotingDetector
@@ -69,11 +61,6 @@ def create_model(
         raise ValueError("backbone solo se usa con center-voting")
     if backbone_mode is not None:
         raise ValueError("backbone_mode solo se usa con center-voting")
-
-    if is_rfdetr:
-        from . import RFDETRSegmenter
-
-        return RFDETRSegmenter(weights, **options)
 
     if model_name in ("yolo-seg", "yolo-segmenter"):
         from . import YOLOSegmenter

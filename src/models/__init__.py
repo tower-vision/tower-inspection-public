@@ -12,21 +12,18 @@ from .segmentation.base import BaseSegmenter, StructureMask
 
 if TYPE_CHECKING:
     from .center_detection import CenterVotingDetector
-    from .segmentation.rfdetr import RFDETRSegmenter
     from .segmentation.yolo import YOLOSegmenter
 
 __all__ = [
     "BaseModel",
     "BaseSegmenter",
     "CenterVotingDetector",
-    "RFDETRSegmenter",
     "StructureMask",
     "YOLOSegmenter",
 ]
 
 _ADAPTER_MODULES = {
     "CenterVotingDetector": ".center_detection",
-    "RFDETRSegmenter": ".segmentation.rfdetr",
     "YOLOSegmenter": ".segmentation.yolo",
 }
 

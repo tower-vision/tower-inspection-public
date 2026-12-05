@@ -50,9 +50,6 @@ _YOLO_COLORS = {
     "YOLO26M": "#c2410c",
     "YOLO26L": "#d59824",
     "YOLO26X": "#d76683",
-    "RF-DETR Small": "#0284c7",
-    "RF-DETR Medium": "#475569",
-    "RF-DETR Large": "#65a30d",
 }
 
 

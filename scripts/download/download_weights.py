@@ -1,7 +1,7 @@
 r"""Descarga los .pt y .pth de tower-vision/tower-weights en weights/, con sus subcarpetas.
 Usa HF_TOKEN o hf auth login. Ejecutar desde la raíz del proyecto.
 
-Todos los pesos de YOLO y RF-DETR:
+Todos los pesos:
     .venv/bin/python scripts/download/download_weights.py
 
 Solo los mejores checkpoints o una familia de experimentos:
@@ -15,8 +15,7 @@ Elegir repositorio, revisión y destino:
       --output-dir weights/seleccion --include "*/best.pt" "*/last.pt"
 
 Los patrones se aplican a rutas remotas y deben ir entre comillas.
-Un patrón terminado en /best.pt también incluye checkpoint_best_total.pth de
-RF-DETR con el mismo prefijo. Los archivos conservan sus nombres originales.
+Los archivos conservan sus nombres originales.
 Solo descarga los faltantes o distintos; omite los locales con tamaño y hash correctos.
 Falla si no hay coincidencias; no borra pesos previos. Ver opciones con --help.
 """
@@ -62,7 +61,7 @@ def main() -> None:
         "--include",
         nargs="+",
         metavar="PATRON",
-        help="Patrones entre comillas; */best.pt incluye el mejor RF-DETR. Por defecto, todos los .pt y .pth.",
+        help="Patrones entre comillas. Por defecto, todos los .pt y .pth.",
     )
     args = parser.parse_args()
 

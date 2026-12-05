@@ -161,8 +161,7 @@ def download_weights(
     """
     Descarga pesos .pt y .pth y conserva las subcarpetas del repositorio.
 
-    Usa HF_TOKEN o la sesión de hf auth login. Un patrón terminado en best.pt también
-    selecciona checkpoint_best_total.pth de RF-DETR con el mismo prefijo de ruta.
+    Usa HF_TOKEN o la sesión de hf auth login.
     Conserva los nombres originales y lanza ValueError si ningún peso coincide.
     Omite los archivos locales cuyo tamaño y hash coinciden con la revisión remota;
     descarga solamente los faltantes, incompletos o distintos.
@@ -182,11 +181,6 @@ def download_weights(
     revision = api.model_info(repo_id, revision=revision).sha
     files = api.list_repo_files(repo_id, repo_type="model", revision=revision)
     patterns = list(include) if include else ["*.pt", "*.pth"]
-    patterns += [
-        pattern.removesuffix("best.pt") + "checkpoint_best_total.pth"
-        for pattern in patterns
-        if pattern == "best.pt" or pattern.endswith("/best.pt")
-    ]
     selected = [
         name
         for name in files

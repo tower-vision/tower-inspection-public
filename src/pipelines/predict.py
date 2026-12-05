@@ -48,9 +48,8 @@ def predict_images(
 
     for image in tqdm(images, desc="Prediciendo", unit="foto"):
         pixels = read_image(image)
-        options = {} if model_name.startswith("rfdetr-") else {"device": device}
         predictions = model.predict(
-            image=pixels, confidence=confidence, imgsz=imgsz, **options
+            image=pixels, confidence=confidence, imgsz=imgsz, device=device
         )
         for prediction in predictions:
             color = (0, 200, 0)

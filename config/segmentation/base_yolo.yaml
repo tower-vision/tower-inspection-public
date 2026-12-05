@@ -1,4 +1,3 @@
-# Receta equivalente a base_rfdetr.yaml, con parámetros nativos de Ultralytics.
 task: segmentation
 data: data/processed/yolo_seg/data.yaml
 project: artifacts/segmentation

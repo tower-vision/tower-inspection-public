@@ -7,11 +7,6 @@ Usar otro checkpoint o cambiar la salida:
     .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg \
       --weights artifacts/segmentation/yolo26x_seg_1056_seed42/weights/best.pt \
       --output artifacts/segmentation/predictions --confidence 0.25
-
-Usar un checkpoint de RF-DETR-Seg:
-    .venv/bin/python scripts/pipelines/segmentation/predict.py --image foto.jpg \
-      --model-name rfdetr-seg --device mps \
-      --weights artifacts/segmentation/rfdetr_medium_seg_1056_seed42/checkpoint_best_total.pth
 """
 
 import argparse
@@ -31,7 +26,7 @@ def main() -> None:
     )
     parser.add_argument("--image", type=Path, required=True)
     parser.add_argument(
-        "--model-name", choices=("yolo-seg", "rfdetr-seg"), default="yolo-seg"
+        "--model-name", choices=("yolo-seg",), default="yolo-seg"
     )
     parser.add_argument(
         "--weights", required=True, type=Path, help="Ruta al checkpoint local."

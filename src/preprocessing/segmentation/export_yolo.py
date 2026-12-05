@@ -25,7 +25,7 @@ def export_yolo(
 
     Comprueba que cada foto y máscara tengan las mismas dimensiones y convierte las
     máscaras a polígonos sin huecos interiores. Los enlaces requieren mantener las fotos
-    originales en su ubicación. Cada partición es plana para que también la lea RF-DETR;
+    originales en su ubicación. Cada partición es plana;
     los nombres llevan el prefijo de la torre para evitar colisiones.
 
     Args:

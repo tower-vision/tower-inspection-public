@@ -14,7 +14,7 @@ Usar otra raíz de salida (las máscaras descargadas se detectan automáticament
 --device admite cpu, mps o 0 para CUDA. --metadata cambia el JSONL de detección.
 Cada dataset va en <output>/<nombre>, nuevo o vacío; por defecto, data/processed/experiments/.
 Cada experimento puede elegir otra base con base: <archivo.yaml>, relativa al YAML.
-El YAML define pesos iniciales y project (YOLO) u output_dir (RF-DETR).
+El YAML define pesos iniciales y project (carpeta de salida de YOLO).
 Imprime el mejor checkpoint.
 Ver opciones con --help.
 """
@@ -42,7 +42,7 @@ def main() -> None:
     parser.add_argument("--device", default="cpu", help="cpu, mps o 0 para CUDA.")
     parser.add_argument(
         "--model-name",
-        choices=("center-voting", "yolo-seg", "rfdetr-seg"),
+        choices=("center-voting", "yolo-seg"),
         help="Ejecuta solo esta familia de modelos del YAML.",
     )
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
@@ -77,9 +77,6 @@ def main() -> None:
         model_name = config.pop("model_name")
         weights = config.pop("model")
         name = config["name"]
-        if model_name.startswith("rfdetr-"):
-            # El nombre identifica el experimento; RF-DETR usa output_dir al entrenar.
-            config.pop("name")
 
         print(f"Ejecutando {name} ({config['task']})", flush=True)
         best = run_experiment(
