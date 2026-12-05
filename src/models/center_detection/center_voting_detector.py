@@ -4,7 +4,6 @@ from typing import Any, Literal, Self
 import numpy as np
 import torch
 from PIL import Image
-from scipy.spatial import cKDTree
 from torch import Tensor, nn
 from torch.nn import functional as F
 from torchvision.models import (
@@ -19,6 +18,7 @@ from src.preprocessing.center_detection import load_center_split
 from src.utils.points import match_points
 
 from .base import BaseCenterDetector, CenterDetection
+from .voting import decode_votes, merge_votes
 
 
 def _image_tensor(image: Image.Image, imgsz: int | None) -> Tensor:
@@ -59,40 +59,8 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         if backbone_mode not in ("frozen", "layer4", "layer3", "all"):
             raise ValueError("backbone_mode debe ser frozen, layer4, layer3 o all")
 
-        if backbone == "resnet18":
-            encoder = resnet18(
-                weights=ResNet18_Weights.DEFAULT if weights == "imagenet" else weights
-            )
-            self.stem = nn.Sequential(
-                encoder.conv1, encoder.bn1, encoder.relu, encoder.maxpool
-            )
-            self.layer1 = encoder.layer1
-            self.layer2 = encoder.layer2
-            self.layer3 = encoder.layer3
-            self.layer4 = encoder.layer4
-            stage_channels = (64, 128, 256, 512)
-
-        elif backbone == "regnet_y_1_6gf":
-            encoder = regnet_y_1_6gf(
-                weights=(
-                    RegNet_Y_1_6GF_Weights.DEFAULT if weights == "imagenet" else weights
-                )
-            )
-            self.stem = encoder.stem
-            self.layer1, self.layer2, self.layer3, self.layer4 = encoder.trunk_output
-            stage_channels = (48, 120, 336, 888)
-        else:
-            raise ValueError("backbone debe ser resnet18 o regnet_y_1_6gf")
-
-        blocks = (self.stem, self.layer1, self.layer2, self.layer3, self.layer4)
-        self._frozen_backbone = {
-            "frozen": blocks,
-            "layer4": blocks[:-1],
-            "layer3": blocks[:-2],
-            "all": (),
-        }[backbone_mode]
-        for block in self._frozen_backbone:
-            block.requires_grad_(False).eval()
+        stage_channels = self._init_backbone(backbone, weights)
+        self._freeze_backbone(backbone_mode)
 
         self.laterals = nn.ModuleList(
             nn.Conv2d(channels, 128, kernel_size=1) for channels in stage_channels
@@ -105,6 +73,48 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         self.score_head = self._head(1)
         self.offset_head = self._head(2)
 
+    def _init_backbone(
+        self,
+        backbone: str,
+        weights: ResNet18_Weights | RegNet_Y_1_6GF_Weights | Literal["imagenet"] | None,
+    ) -> tuple[int, int, int, int]:
+        """Registra las etapas del encoder y devuelve sus canales de salida."""
+        if backbone == "resnet18":
+            encoder = resnet18(
+                weights=ResNet18_Weights.DEFAULT if weights == "imagenet" else weights
+            )
+            self.stem = nn.Sequential(
+                encoder.conv1, encoder.bn1, encoder.relu, encoder.maxpool
+            )
+            self.layer1 = encoder.layer1
+            self.layer2 = encoder.layer2
+            self.layer3 = encoder.layer3
+            self.layer4 = encoder.layer4
+            return (64, 128, 256, 512)
+
+        if backbone == "regnet_y_1_6gf":
+            encoder = regnet_y_1_6gf(
+                weights=(
+                    RegNet_Y_1_6GF_Weights.DEFAULT if weights == "imagenet" else weights
+                )
+            )
+            self.stem = encoder.stem
+            self.layer1, self.layer2, self.layer3, self.layer4 = encoder.trunk_output
+            return (48, 120, 336, 888)
+
+        raise ValueError("backbone debe ser resnet18 o regnet_y_1_6gf")
+
+    def _freeze_backbone(self, backbone_mode: str) -> None:
+        blocks = (self.stem, self.layer1, self.layer2, self.layer3, self.layer4)
+        self._frozen_backbone = {
+            "frozen": blocks,
+            "layer4": blocks[:-1],
+            "layer3": blocks[:-2],
+            "all": (),
+        }[backbone_mode]
+        for block in self._frozen_backbone:
+            block.requires_grad_(False).eval()
+
     @staticmethod
     def _head(out_channels: int) -> nn.Sequential:
         return nn.Sequential(
@@ -114,29 +124,36 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
             nn.Conv2d(64, out_channels, kernel_size=1),
         )
 
+    def _extract_features(self, images: Tensor) -> tuple[Tensor, ...]:
+        """Devuelve las cuatro escalas del encoder, de mayor a menor resolución."""
+        c2 = self.layer1(self.stem(images))
+        c3 = self.layer2(c2)
+        c4 = self.layer3(c3)
+        c5 = self.layer4(c4)
+        return c2, c3, c4, c5
+
+    def _fuse_features(self, features: tuple[Tensor, ...]) -> Tensor:
+        """Proyecta las escalas a 128 canales y las suma de menor a mayor resolución."""
+        projected = [
+            lateral(feature)
+            for lateral, feature in zip(self.laterals, features, strict=True)
+        ]
+        fused = projected[-1]
+        for lateral in reversed(projected[:-1]):
+            fused = lateral + F.interpolate(
+                fused, size=lateral.shape[-2:], mode="nearest"
+            )
+        return self.refine(fused)
+
     def forward(self, images: Tensor) -> tuple[Tensor, Tensor]:
         """Recibe RGB normalizado [B, 3, H, W].
 
         Devuelve logits [B, 1, H', W'] para BCE y offsets lineales (dx, dy)
         [B, 2, H', W'] en unidades de grilla. Un voto va a stride * (celda + offset).
         """
-        c2 = self.layer1(self.stem(images))
-        c3 = self.layer2(c2)
-        c4 = self.layer3(c3)
-        c5 = self.layer4(c4)
-        l2, l3, l4, l5 = (
-            lateral(feature)
-            for lateral, feature in zip(self.laterals, (c2, c3, c4, c5), strict=True)
-        )
-
-        fused = l5
-        for lateral in (l4, l3, l2):
-            fused = lateral + F.interpolate(
-                fused, size=lateral.shape[-2:], mode="nearest"
-            )
-
-        features = self.refine(fused)
-        return self.score_head(features), self.offset_head(features)
+        features = self._extract_features(images)
+        fused = self._fuse_features(features)
+        return self.score_head(fused), self.offset_head(fused)
 
     @torch.inference_mode()
     def predict(
@@ -162,34 +179,24 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         with Image.open(image) as source:
             width, height = source.size
             inputs = _image_tensor(source.convert("RGB"), imgsz)
-            input_height, input_width = inputs.shape[-2:]
 
         parameter = next(self.parameters())
         self.eval()
         logits, offsets = self(
             inputs.unsqueeze(0).to(device=parameter.device, dtype=parameter.dtype)
         )
-        scores = logits[0, 0].float().sigmoid()
-        rows, cols = torch.where(scores >= confidence)
-        votes = self.stride * (
-            torch.stack((cols, rows), dim=1) + offsets[0, :, rows, cols].T.float()
+        input_height, input_width = inputs.shape[-2:]
+        votes, scores = decode_votes(
+            logits[0, 0],
+            offsets[0],
+            stride=self.stride,
+            confidence=confidence,
+            image_size=(width, height),
+            scale_xy=(width / input_width, height / input_height),
         )
-        if (input_width, input_height) != (width, height):
-            votes *= votes.new_tensor((width / input_width, height / input_height))
-        x, y = votes.unbind(dim=1)
-        valid = (x >= 0) & (x < width) & (y >= 0) & (y < height)
-        votes = votes[valid].cpu().numpy()
-        scores = scores[rows, cols][valid].cpu().numpy()
-        if not len(votes):
-            return []
 
-        neighbors = cKDTree(votes)
-        order = (-scores).argsort(kind="stable")
-        suppressed = set()
         detections = []
-        for index in order:
-            if index in suppressed:
-                continue
+        for index in merge_votes(votes, scores, merge_radius):
             x, y = votes[index]
             detections.append(
                 CenterDetection(
@@ -201,7 +208,6 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
                     class_id=0,
                 )
             )
-            suppressed.update(neighbors.query_ball_point(votes[index], merge_radius))
         return detections
 
     def train(

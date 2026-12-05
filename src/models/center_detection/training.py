@@ -147,8 +147,6 @@ def _validate_config(config: dict, stride: int) -> None:
         value = config[key]
         if type(value) is not int or value < 1:
             raise ValueError(f"{key} debe ser un entero positivo")
-    if not 0 <= config["fliplr"] <= 1:
-        raise ValueError("fliplr debe estar entre 0 y 1")
     warmup = config["warmup_epochs"]
     if type(warmup) is not int or not 0 <= warmup < config["epochs"]:
         raise ValueError("warmup_epochs debe ser un entero entre 0 y epochs - 1")
@@ -200,9 +198,7 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         "batch": 2,
         "accumulate": 1,
         "workers": 0,
-        "fliplr": 0.5,
-        "color_jitter": 0,
-        "augmentations": None,
+        "augmentations": {},
         "synthetic_data": None,
         "synthetic_fraction": None,
         "match_real_epoch_size": False,
@@ -232,8 +228,6 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         stride=model.stride,
         batch_size=config["batch"],
         workers=config["workers"],
-        fliplr=config["fliplr"],
-        color_jitter=config["color_jitter"],
         augmentations=config["augmentations"],
         synthetic_data=config["synthetic_data"],
         synthetic_fraction=config["synthetic_fraction"],

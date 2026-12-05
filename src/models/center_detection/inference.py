@@ -4,12 +4,12 @@ import numpy as np
 import pandas as pd
 import torch
 from PIL import Image
-from scipy.spatial import cKDTree
 
 from src.cropping import Cropper
 from src.models.factory import create_model
 
 from .center_voting_detector import CenterVotingDetector, _image_tensor
+from .voting import decode_votes, merge_votes
 
 
 def load_detector(weights, device: str = "cpu") -> CenterVotingDetector:
@@ -17,16 +17,6 @@ def load_detector(weights, device: str = "cpu") -> CenterVotingDetector:
     return create_model(
         "center-voting", weights, device=device, backbone_mode="layer4"
     ).eval()
-
-
-def _merge(votes: np.ndarray, scores: np.ndarray, radius: float) -> np.ndarray:
-    """Fusión greedy: el voto de mayor confianza absorbe a sus vecinos a ``radius`` px."""
-    tree, suppressed, keep = cKDTree(votes), np.zeros(len(votes), bool), []
-    for i in np.argsort(-scores, kind="stable"):
-        if not suppressed[i]:
-            keep.append(i)
-            suppressed[tree.query_ball_point(votes[i], radius)] = True
-    return np.asarray(keep, int)
 
 
 @torch.inference_mode()
@@ -44,24 +34,23 @@ def detect_centers(
     device = next(model.parameters()).device
     model.eval()
     votes, scores = [], []
-    for w in cropper.plan((height, width)).windows:
-        crop = Image.fromarray(cropper.extract(image, w))
-        logits, offsets = model(_image_tensor(crop, None).unsqueeze(0).to(device))
-        s = logits[0, 0].float().sigmoid()
-        rows, cols = torch.where(s >= confidence)
-        local = model.stride * (
-            torch.stack((cols, rows), 1) + offsets[0][:, rows, cols].T.float()
+    for window in cropper.plan((height, width)).windows:
+        crop = Image.fromarray(cropper.extract(image, window))
+        inputs = _image_tensor(crop, None).unsqueeze(0).to(device)
+        logits, offsets = model(inputs)
+        local_votes, local_scores = decode_votes(
+            logits[0, 0],
+            offsets[0],
+            stride=model.stride,
+            confidence=confidence,
+            image_size=(window.width, window.height),
         )
-        local = local.cpu().numpy()
-        inside = (
-            (local >= 0).all(1) & (local[:, 0] < w.width) & (local[:, 1] < w.height)
-        )
-        votes.append(local[inside] + (w.x0, w.y0))
-        scores.append(s[rows, cols].cpu().numpy()[inside])
+        votes.append(local_votes + (window.x0, window.y0))
+        scores.append(local_scores)
     votes, scores = np.concatenate(votes), np.concatenate(scores)
     if not len(votes):
         return pd.DataFrame(columns=["x", "y", "confidence"])
-    keep = _merge(votes, scores, merge_radius)
+    keep = merge_votes(votes, scores, merge_radius)
     return pd.DataFrame(
         {"x": votes[keep, 0], "y": votes[keep, 1], "confidence": scores[keep]}
     )

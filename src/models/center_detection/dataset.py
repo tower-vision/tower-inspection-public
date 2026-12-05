@@ -1,6 +1,7 @@
 """Dataset y dataloaders para el entrenamiento por votos de centro."""
 
 from collections import Counter
+from math import ceil
 from pathlib import Path
 
 import albumentations as A
@@ -26,8 +27,6 @@ class CenterDataset(Dataset):
         samples: list[tuple[Path, np.ndarray]],
         imgsz: int,
         stride: int,
-        fliplr: float = 0,
-        color_jitter: float = 0,
         *,
         augmentations: dict[str, dict] | None = None,
     ) -> None:
@@ -35,28 +34,12 @@ class CenterDataset(Dataset):
         self.imgsz = imgsz
         self.stride = stride
 
-        if augmentations is None:
-            # Compatibilidad con recetas anteriores al bloque augmentations.
-            augmentations = {}
-            if fliplr:
-                augmentations["HorizontalFlip"] = {"p": fliplr}
-            if color_jitter:
-                augmentations["ColorJitter"] = {
-                    "brightness": color_jitter,
-                    "contrast": color_jitter,
-                    "saturation": 0,
-                    "hue": 0,
-                    "p": 1,
-                }
-        self.augmentation = (
-            A.Compose(
+        self.augmentation = None
+        if augmentations:
+            self.augmentation = A.Compose(
                 build_albumentations(augmentations),
                 keypoint_params=A.KeypointParams(format="xy", remove_invisible=True),
             )
-            if augmentations
-            else None
-        )
-        self.augmentation_seed: int | None = None
 
     def __len__(self) -> int:
         return len(self.samples)
@@ -66,54 +49,105 @@ class CenterDataset(Dataset):
         with Image.open(path) as source:
             image = source.convert("RGB")
 
-        if self.augmentation is not None:
-            # Cada worker usa su propia secuencia, reproducible con la semilla de Torch.
-            seed = torch.initial_seed()
-            if seed != self.augmentation_seed:
-                self.augmentation.set_random_seed(seed)
-                self.augmentation_seed = seed
-            augmented = self.augmentation(image=np.asarray(image), keypoints=points)
-            image = Image.fromarray(augmented["image"])
-            points = augmented["keypoints"]
+        image, points = self._augment(image, points)
+        inputs, points = self._resize_sample(image, points)
+        input_height, input_width = inputs.shape[-2:]
+        valid, positive, offsets = self._targets(points, input_height, input_width)
+        padding = (0, self.imgsz - input_width, 0, self.imgsz - input_height)
+        return F.pad(inputs, padding), valid, positive, offsets
 
-        # El resize mueve los centros a la escala de entrada antes de armar los votos.
+    def _augment(
+        self, image: Image.Image, points: np.ndarray
+    ) -> tuple[Image.Image, np.ndarray]:
+        if self.augmentation is None:
+            return image, points
+
+        # Cada worker inicia su propia secuencia y la conserva entre muestras.
+        seed = torch.initial_seed()
+        if self.augmentation.seed != seed:
+            self.augmentation.set_random_seed(seed)
+        augmented = self.augmentation(image=np.asarray(image), keypoints=points)
+        return Image.fromarray(augmented["image"]), augmented["keypoints"]
+
+    def _resize_sample(
+        self, image: Image.Image, points: np.ndarray
+    ) -> tuple[Tensor, np.ndarray]:
+        """Normaliza la imagen y lleva los centros a la resolución de entrada."""
         width, height = image.size
         inputs = _image_tensor(image, self.imgsz)
         input_height, input_width = inputs.shape[-2:]
-        points = points * (input_width / width, input_height / height)
-        valid, positive, offsets = self._targets(points, input_height, input_width)
-        inputs = F.pad(
-            inputs, (0, self.imgsz - input_width, 0, self.imgsz - input_height)
-        )
-        return inputs, valid, positive, offsets
+        scale_xy = (input_width / width, input_height / height)
+        return inputs, points * scale_xy
 
     def _targets(
         self, points: np.ndarray, height: int, width: int
     ) -> tuple[Tensor, Tensor, Tensor]:
         grid = self.imgsz // self.stride
-        valid_height = (height + self.stride - 1) // self.stride
-        valid_width = (width + self.stride - 1) // self.stride
+        valid_height = ceil(height / self.stride)
+        valid_width = ceil(width / self.stride)
         valid = np.zeros((grid, grid), dtype=bool)
         valid[:valid_height, :valid_width] = True
 
-        distances = np.full((grid, grid), np.inf, dtype=np.float32)
+        nearest_distance_sq = np.full((grid, grid), np.inf, dtype=np.float32)
         offsets = np.zeros((2, grid, grid), dtype=np.float32)
         # Cada celda de la ventana 3×3 vota al centro más cercano que la cubre.
         for x, y in points / self.stride:
-            col, row = int(x), int(y)
-            for j in range(max(0, row - 1), min(valid_height, row + 2)):
-                for i in range(max(0, col - 1), min(valid_width, col + 2)):
-                    distance = (x - i) ** 2 + (y - j) ** 2
-                    if distance < distances[j, i]:
-                        distances[j, i] = distance
-                        offsets[:, j, i] = (x - i, y - j)
+            rows = range(max(0, int(y) - 1), min(valid_height, int(y) + 2))
+            cols = range(max(0, int(x) - 1), min(valid_width, int(x) + 2))
+            for row in rows:
+                for col in cols:
+                    dx, dy = x - col, y - row
+                    distance_sq = dx**2 + dy**2
+                    if distance_sq < nearest_distance_sq[row, col]:
+                        nearest_distance_sq[row, col] = distance_sq
+                        offsets[:, row, col] = (dx, dy)
 
-        positive = np.isfinite(distances)
+        positive = np.isfinite(nearest_distance_sq)
         return (
             torch.from_numpy(valid),
             torch.from_numpy(positive),
             torch.from_numpy(offsets),
         )
+
+
+def _build_train_sampler(
+    samples: list[tuple[Path, np.ndarray, str | None, str]],
+    *,
+    balance_towers: bool,
+    synthetic_fraction: float | None,
+    match_real_epoch_size: bool,
+) -> WeightedRandomSampler | None:
+    """Balancea por torre y ajusta el peso total de los recortes sintéticos."""
+    towers = [tower for _, _, tower, _ in samples]
+    tower_counts = Counter(towers)
+    use_tower_weights = (
+        balance_towers and len(tower_counts) > 1 and None not in tower_counts
+    )
+
+    is_synthetic = [source == "synthetic" for _, _, _, source in samples]
+    real_count = is_synthetic.count(False)
+    has_both_sources = 0 < real_count < len(samples)
+    epoch_size = real_count if match_real_epoch_size else len(samples)
+    if epoch_size == 0:
+        raise ValueError("match_real_epoch_size requiere recortes reales")
+
+    adjust_fraction = synthetic_fraction is not None and has_both_sources
+    if not use_tower_weights and not adjust_fraction and epoch_size == len(samples):
+        return None
+
+    weights = [1.0] * len(samples)
+    if use_tower_weights:
+        weights = [1 / tower_counts[tower] for tower in towers]
+    if adjust_fraction:
+        totals = Counter()
+        for synthetic, weight in zip(is_synthetic, weights):
+            totals[synthetic] += weight
+        fractions = {False: 1 - synthetic_fraction, True: synthetic_fraction}
+        weights = [
+            weight * fractions[synthetic] / totals[synthetic]
+            for synthetic, weight in zip(is_synthetic, weights)
+        ]
+    return WeightedRandomSampler(weights, num_samples=epoch_size, replacement=True)
 
 
 class CenterDataModule:
@@ -127,8 +161,6 @@ class CenterDataModule:
         batch_size: int,
         *,
         workers: int = 0,
-        fliplr: float = 0,
-        color_jitter: float = 0,
         augmentations: dict[str, dict] | None = None,
         synthetic_data: Path | str | None = None,
         synthetic_fraction: float | None = None,
@@ -143,7 +175,6 @@ class CenterDataModule:
             raise ValueError("synthetic_fraction debe estar entre 0 y 1")
 
         train_samples = load_center_samples_with_source(data, "train")
-        val_samples = load_center_split(data, "val") if validation else None
         if synthetic_data:
             train_samples.extend(
                 (path, points, tower_id, "synthetic")
@@ -152,50 +183,22 @@ class CenterDataModule:
                 )
             )
 
-        towers = [tower_id for _, _, tower_id, _ in train_samples]
-        counts = Counter(towers)
-        weights = None
-        if balance_towers and len(counts) > 1 and None not in counts:
-            weights = [1 / counts[tower_id] for tower_id in towers]
-
-        sources = [source == "synthetic" for _, _, _, source in train_samples]
-        if synthetic_fraction is not None and any(sources) and not all(sources):
-            weights = weights or [1.0] * len(train_samples)
-            totals = Counter()
-            for source, weight in zip(sources, weights):
-                totals[source] += weight
-            fractions = {False: 1 - synthetic_fraction, True: synthetic_fraction}
-            weights = [
-                weight * fractions[source] / totals[source]
-                for source, weight in zip(sources, weights)
-            ]
-
-        self.train_sampler = None
-        epoch_size = len(train_samples)
-        if match_real_epoch_size and any(sources):
-            epoch_size = sources.count(False)
-            if not epoch_size:
-                raise ValueError("match_real_epoch_size requiere recortes reales")
-            weights = weights or [1.0] * len(train_samples)
-        if weights is not None:
-            self.train_sampler = WeightedRandomSampler(
-                weights,
-                num_samples=epoch_size,
-                replacement=True,
-            )
+        self.train_sampler = _build_train_sampler(
+            train_samples,
+            balance_towers=balance_towers,
+            synthetic_fraction=synthetic_fraction,
+            match_real_epoch_size=match_real_epoch_size,
+        )
         self.train_dataset = CenterDataset(
             [(path, points) for path, points, _, _ in train_samples],
             imgsz,
             stride,
-            fliplr=fliplr,
-            color_jitter=color_jitter,
             augmentations=augmentations,
         )
-        self.val_dataset = (
-            CenterDataset(val_samples, imgsz, stride)
-            if val_samples is not None
-            else None
-        )
+        self.val_dataset = None
+        if validation:
+            val_samples = load_center_split(data, "val")
+            self.val_dataset = CenterDataset(val_samples, imgsz, stride)
         self.batch_size = batch_size
         self.workers = workers
 
