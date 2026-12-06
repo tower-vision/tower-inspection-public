@@ -48,7 +48,37 @@ def load_center_samples_with_source(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray, str | None, str]]:
-    """Carga también el origen de cada imagen de la partición.
+    """Carga las fotos, los centros confirmados, las torres y el origen."""
+    return [
+        (path, points, tower_id, source)
+        for path, points, _, tower_id, source in load_center_annotations(
+            data, split, images_dir=images_dir, required=required
+        )
+    ]
+
+
+def _read_points(values, label: str, width: int, height: int) -> np.ndarray:
+    if not isinstance(values, list) or any(
+        not isinstance(point, list)
+        or len(point) != 2
+        or any(type(coord) not in (int, float) for coord in point)
+        for point in values
+    ):
+        raise ValueError(f"objects.{label} debe ser una lista de puntos [x, y]")
+    points = np.asarray(values, dtype=float).reshape(-1, 2)
+    if not ((points >= 0) & (points < (width, height))).all():
+        raise ValueError(f"objects.{label} contiene puntos fuera de la imagen")
+    return points
+
+
+def load_center_annotations(
+    data: Path | str,
+    split: str,
+    *,
+    images_dir: Path | None = None,
+    required: bool = True,
+) -> list[tuple[Path, np.ndarray, np.ndarray, str | None, str]]:
+    """Carga los centros confirmados, dudosos y el origen de cada imagen.
 
     Usa el split registrado en el manifiesto y excluye las torres configuradas.
     Resuelve las rutas respecto de image_root, salvo que se indique images_dir.
@@ -105,21 +135,9 @@ def load_center_samples_with_source(
                 width, height = row["width"], row["height"]
                 if any(type(size) is not int or size <= 0 for size in (width, height)):
                     raise ValueError("width y height deben ser enteros positivos")
-                centers = row["objects"]["center"]
-                if not isinstance(centers, list) or any(
-                    not isinstance(point, list)
-                    or len(point) != 2
-                    or any(type(coord) not in (int, float) for coord in point)
-                    for point in centers
-                ):
-                    raise ValueError(
-                        "objects.center debe ser una lista de puntos [x, y]"
-                    )
-                points = np.asarray(centers, dtype=float).reshape(-1, 2)
-                if not ((points >= 0) & (points < (width, height))).all():
-                    raise ValueError(
-                        "objects.center contiene puntos fuera de la imagen"
-                    )
+                objects = row["objects"]
+                points = _read_points(objects["center"], "center", width, height)
+                ignored = _read_points(objects.get("ignore", []), "ignore", width, height)
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"Registro inválido en {location}: {exc}") from exc
 
@@ -127,7 +145,7 @@ def load_center_samples_with_source(
                 raise FileNotFoundError(
                     f"No se encontró la imagen de {location}: {image}"
                 )
-            samples[image] = (image, points, tower_id, row.get("source", "real"))
+            samples[image] = (image, points, ignored, tower_id, row.get("source", "real"))
 
     if required and not samples:
         raise ValueError(f"{manifest} no contiene imágenes para el split {split!r}")
