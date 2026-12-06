@@ -4,7 +4,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Centros de despintura · Torres</title>
 <style>
-:root{color-scheme:dark;--surface:#17252f;--border:#354957;--muted:#aec3d0;--point:#ffd23f;--reference:#67def0;--proposal:#68e4a4;--region:#ffce72}
+:root{color-scheme:dark;--surface:#17252f;--border:#354957;--muted:#aec3d0;--point:#ffd23f;--reference:#67def0;--proposal:#68e4a4;--region:#ffce72;--proposal-region:#b6a0ff}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{display:flex;flex-direction:column;min-height:100dvh;margin:0;background:#101820;color:#e4edf3;font:14px system-ui}
@@ -50,7 +50,10 @@ summary{cursor:pointer;color:var(--muted)}
 #viewport.pan-ready,#viewport.pan-ready #canvas{cursor:grab}
 #viewport.panning,#viewport.panning #canvas{cursor:grabbing}
 #annotations [data-point]{cursor:move}
-#viewport.pan-ready #annotations [data-point],#viewport.panning #annotations [data-point]{cursor:inherit}
+#regionsLayer [data-region]{cursor:pointer;pointer-events:all}
+#viewport.pan-ready :is([data-point],[data-region]),#viewport.panning :is([data-point],[data-region]){cursor:inherit}
+#deleteAnnotation{position:absolute;width:28px;height:28px;padding:0;border-color:#ab6259;background:#482725;color:#fff;font-size:21px;line-height:1;transform:translateX(-50%)}
+#deleteAnnotation:hover:not(:disabled){background:#7d3430}
 #feedback{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:7px 12px;border-top:1px solid var(--border);font-size:12px}
 #message{color:#a8d8bf}
 #message.error{color:#ffb6a5}
@@ -63,10 +66,23 @@ summary{cursor:pointer;color:var(--muted)}
 .point button[aria-pressed="true"]{border-color:var(--point);background:#3e3926}
 #comparisonPanel,#regionsPanel{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
 #comparisonInfo,#comparisonNote{color:var(--muted);margin:5px 0;font-size:12px}
-#comparisonPanel .actions,#regions{display:grid;gap:5px;margin-top:7px}
+#regions{display:grid;gap:5px;margin-top:7px}
 #comparisonToggle{color:var(--proposal)}
-#comparisonRegionsToggle,#drawRegion{color:var(--region)}
+#comparisonRegionsToggle{color:var(--proposal-region)}
+#drawRegion{color:var(--region)}
 #viewport.drawing #annotations [data-point]{cursor:crosshair}
+#viewport.drawing #regionsLayer [data-region]{pointer-events:none}
+body.synthetic .review-only{display:none!important}
+body:not(.synthetic) .synthetic-only{display:none!important}
+body:not(.scratch-batch) .batch-only,body.scratch-batch #syntheticTools,body.scratch-batch #undo{display:none!important}
+body.synthetic #viewport :is([data-point],[data-region]){pointer-events:none}
+body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenters){visibility:hidden}
+#syntheticTools{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
+#syntheticTools input[type="range"]{width:100%;margin:3px 0 0;accent-color:var(--reference)}
+#syntheticTools output{color:#e4edf3;float:right;font-variant-numeric:tabular-nums}
+#syntheticSummary,#syntheticOutput{overflow-wrap:anywhere;margin:8px 0}
+#batchMarks{display:grid;gap:5px;margin-top:8px}
+#batchTools{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
 @media(max-width:680px){
   body{height:auto}
   main{grid-template-columns:1fr}
@@ -76,20 +92,53 @@ summary{cursor:pointer;color:var(--muted)}
 </style>
 <header>
   <h1>Centros de despintura</h1>
-  <div class="row"><label for="reviewer">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div>
+  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch" hidden>Lote de raspones</option></select></div>
+  <div class="row review-only"><label for="reviewer">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div>
   <span id="progress"></span>
 </header>
 <main>
   <aside>
     <div class="row"><button id="prev" disabled>← Anterior</button><button id="next" disabled>Siguiente →</button></div>
+    <div class="review-only">
     <div class="row filters">
       <div><label for="split">Split</label><select id="split"><option value="">Todos</option><option value="test">Test</option><option value="val">Val</option><option value="train">Train</option></select></div>
       <div><label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select></div>
     </div>
     <label for="filter">Mostrar</label>
     <select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option><option value="unchecked">Revisadas sin repasar</option></select>
+    </div>
+    <div class="synthetic-only">
+      <label for="syntheticBatch">Lote de revisión</label>
+      <select id="syntheticBatch"><option value="">Todos los lotes</option></select>
+      <div class="row filters">
+        <div><label for="syntheticSplit">Split</label><select id="syntheticSplit"><option value="">Todos</option><option value="train">Train</option><option value="val">Val</option><option value="test">Test</option></select></div>
+        <div><label for="syntheticTower">Torre</label><select id="syntheticTower"><option value="">Todas</option></select></div>
+      </div>
+    </div>
     <label for="images">Imagen</label><select id="images" disabled></select>
     <p id="position"></p><p id="filename"></p>
+    <section id="batchTools" class="batch-only">
+      <h2 id="batchTitle">Raspones del lote</h2>
+      <div id="batchMarks"></div>
+    </section>
+    <section id="syntheticTools" class="synthetic-only">
+      <h2>Pincel</h2>
+      <label for="brushKind">Tipo de deterioro</label><select id="brushKind"></select>
+      <div id="brushColorPicker" hidden>
+        <label for="brushColor">Color del deterioro</label><select id="brushColor"></select>
+      </div>
+      <label for="brushWidth">Ancho <output id="brushWidthValue" for="brushWidth"></output></label>
+      <input id="brushWidth" type="range" min="5" max="40" value="36">
+      <label for="brushIntensity">Intensidad <output id="brushIntensityValue" for="brushIntensity"></output></label>
+      <input id="brushIntensity" type="range" min="20" max="100" value="88">
+      <p class="hint" id="syntheticSummary"></p>
+      <div class="actions">
+        <button id="saveVariant" class="primary" disabled>Guardar variante</button>
+        <button id="newVariant" hidden>Nueva variante</button>
+      </div>
+      <p class="hint" id="syntheticOutput"></p>
+    </section>
+    <div class="review-only">
     <div class="actions">
       <button id="done" class="primary" disabled aria-keyshortcuts="Enter">✓ Revisada y siguiente <kbd>Enter</kbd></button>
       <button id="save" disabled>Guardar ahora</button>
@@ -98,12 +147,8 @@ summary{cursor:pointer;color:var(--muted)}
       <summary>Comparación con IA</summary>
       <p id="comparisonInfo"></p>
       <p id="comparisonNote"></p>
-      <label for="comparisonItem">Ir a una propuesta o duda</label>
+      <label for="comparisonItem">Ir a una marca de IA</label>
       <select id="comparisonItem"></select>
-      <div id="comparisonActions" class="actions">
-        <button id="takeProposal" disabled>Agregar centro confirmado</button>
-        <button id="takeRegion" hidden disabled>Conservar como zona dudosa</button>
-      </div>
     </details>
     <details id="reviewDetails">
       <summary>Estado y nota</summary>
@@ -117,9 +162,10 @@ summary{cursor:pointer;color:var(--muted)}
     <div id="points"></div>
     <button id="changePointType" hidden disabled></button>
     <section id="regionsPanel" hidden>
-      <h2>Zonas dudosas propias</h2>
+      <h2>Zonas dudosas</h2>
       <div id="regions"></div>
     </section>
+    </div>
   </aside>
   <section id="workspace" aria-label="Área de etiquetado">
     <div id="toolbar">
@@ -129,24 +175,28 @@ summary{cursor:pointer;color:var(--muted)}
         <output id="zoomText" for="zoom">—</output>
       </div>
       <button id="undo" disabled aria-keyshortcuts="Control+Z Meta+Z">↶ Deshacer</button>
-      <button id="referenceToggle" hidden disabled aria-pressed="false" aria-keyshortcuts="R" title="Mostrar u ocultar los centros previos">Referencias <kbd>R</kbd></button>
-      <button id="comparisonToggle" hidden disabled aria-pressed="false">Centros IA</button>
-      <button id="comparisonRegionsToggle" hidden disabled aria-pressed="false">Dudas IA</button>
-      <button id="drawRegion" hidden disabled aria-pressed="false">Dibujar zona dudosa</button>
-      <button id="heatmapToggle" disabled aria-pressed="false" aria-keyshortcuts="H">Mapa de calor <kbd>H</kbd></button>
+      <button id="referenceToggle" class="review-only" hidden disabled aria-pressed="false" aria-keyshortcuts="R" title="Mostrar u ocultar los centros previos">Referencias <kbd>R</kbd></button>
+      <button id="comparisonToggle" class="review-only" hidden disabled aria-pressed="false">Centros IA</button>
+      <button id="comparisonRegionsToggle" class="review-only" hidden disabled aria-pressed="false">Dudas IA</button>
+      <button id="drawRegion" class="review-only" hidden disabled aria-pressed="false" aria-keyshortcuts="C">Dibujar zona dudosa <kbd>C</kbd></button>
+      <button id="heatmapToggle" class="review-only" disabled aria-pressed="false" aria-keyshortcuts="H">Mapa de calor <kbd>H</kbd></button>
+      <button id="variantLabels" class="synthetic-only" aria-pressed="true">Centros y dudas</button>
     </div>
     <div id="viewport" tabindex="0" aria-label="Imagen para marcar centros">
       <svg id="canvas" xmlns="http://www.w3.org/2000/svg" style="display:none">
         <image id="photo" pointer-events="none"></image>
+        <g id="brushPatches" pointer-events="none"></g>
+        <g id="brushGuide" pointer-events="none"></g>
         <image id="heatmapLayer" pointer-events="none" preserveAspectRatio="none" style="display:none"></image>
-        <g id="comparisonLayer" pointer-events="none"></g>
         <g id="references" pointer-events="none"></g>
         <g id="regionsLayer" pointer-events="none"></g>
         <g id="annotations"></g>
+        <g id="brushCenters" pointer-events="none"></g>
       </svg>
+      <button id="deleteAnnotation" type="button" hidden>×</button>
     </div>
     <div id="feedback">
-      <span class="hint" id="gestureHint">Rueda para ampliar · Espacio + arrastrar o botón central para mover · Clic para marcar · Supr para borrar</span>
+      <span class="hint" id="gestureHint">Rueda para ampliar · Arrastrá para mover la foto · Clic para marcar · Supr para borrar</span>
       <span id="heatmapStatus" role="status"></span>
       <span id="message" role="status">Cargando…</span>
     </div>
@@ -158,18 +208,25 @@ if (location.protocol === 'file:') {
 } else {
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), canvas = $('canvas'), zoom = $('zoom');
+const deleteButton = $('deleteAnnotation');
 const reviewers = ['Cata', 'Patru', 'Mathi'];
 const filters = ['split', 'tower', 'filter'];
 const ns = 'http://www.w3.org/2000/svg';
 const padding = 16, maxZoom = 6;
-let rows = [], index = -1, record = null, selected = -1;
+let rows = [], index = -1, record = null, selection = null;
 let dirty = false, revision = 0, timer = null, saving = null, ready = false, busy = true;
 let activeReviewer = localStorage.getItem('tower-center-reviewer') || '';
 let fixedReviewer = null, heatmapAvailable = true, showReferences = false, showHeatmap = false;
-let showComparison = true, showComparisonRegions = true, drawingRegion = false;
+let showAICenters = true, showAIRegions = true, drawingRegion = false;
 let photoUrl = null, heatmapRequest = null, heatmapUrl = null;
 let camera = {scale: 1, x: 0, y: 0}, fitted = true;
 let spaceHeld = false, gesture = null, undoHistory = [];
+let mode = 'review', brushes = [], maxStrokes = 0, maxStrokePoints = 0;
+const syntheticDrafts = new Map();
+const lastBatchImageKey = 'tower-center-last-batch-image';
+let batchVariant = null;
+const isSynthetic = () => mode !== 'review';
+const isBatch = () => mode === 'scratch-batch';
 if (!reviewers.includes(activeReviewer)) activeReviewer = '';
 $('reviewer').value = activeReviewer;
 
@@ -187,8 +244,9 @@ async function request(url, options) {
 
 let editablePoints = [], editableRegions = [];
 const centers = () => editablePoints;
+const selectedPoint = () => selection?.kind === 'point' ? selection.index : -1;
 const comparison = () => rows[index]?.comparison;
-const regionTools = () => !!comparison() || editableRegions.length > 0;
+const regionTools = () => !!fixedReviewer || editableRegions.length > 0;
 const isReviewed = entry => entry.record.status === 'reviewed';
 const isRechecked = entry => !!entry.record.rechecked;
 const inRound = entry => entry.round_priority !== undefined;
@@ -202,6 +260,12 @@ function batch() {
 }
 
 function indices() {
+  if (isSynthetic()) {
+    const batch = $('syntheticBatch').value, split = $('syntheticSplit').value, tower = $('syntheticTower').value;
+    return rows.flatMap((entry, i) => entry.synthetic_batch && (!isBatch() || entry.scratch_batch) &&
+      (!batch || entry.synthetic_batch === batch) && (!split || entry.record.split === split) &&
+      (!tower || entry.record.tower_id === tower) ? [i] : []);
+  }
   const split = $('split').value, tower = $('tower').value, filter = $('filter').value;
   return rows.flatMap((entry, i) => {
     if (!activeReviewer || entry.assigned_reviewer !== activeReviewer ||
@@ -220,6 +284,12 @@ function populateTowers() {
 }
 
 function progress() {
+  if (isSynthetic()) {
+    const count = indices().length;
+    $('progress').textContent = isBatch() ? `${count} ${count === 1 ? 'variante' : 'variantes'}`
+      : `${count} ${count === 1 ? 'imagen revisada' : 'imágenes revisadas'}`;
+    return;
+  }
   const entries = batch();
   const label = [activeReviewer, $('split').value].filter(Boolean).join(' · ');
   const reviewed = entries.filter(isReviewed).length;
@@ -237,8 +307,18 @@ function firstToDo(list) {
   return list.find(i => !isReviewed(rows[i])) ?? list.find(i => !isRechecked(rows[i])) ?? list[0];
 }
 
+function batchImageKey({tower_id, file_name}) {
+  return JSON.stringify([tower_id, file_name]);
+}
+
+function lastBatchImage(list) {
+  const saved = localStorage.getItem(lastBatchImageKey);
+  return list.find(i => batchImageKey(rows[i].record) === saved);
+}
+
 function neighbor(list, direction) {
   if (index < 0) return undefined;
+  if (isSynthetic()) return list[list.indexOf(index) + direction];
   const after = i => direction * (order(i) - order(index)) > 0;
   return direction > 0 ? list.find(after) : list.findLast(after);
 }
@@ -253,12 +333,14 @@ function populate() {
   }));
   $('images').value = index;
   $('images').disabled = busy || !list.length;
-  $('position').textContent = position < 0 ? '' : `Imagen ${position + 1} de ${list.length}`;
+  $('position').textContent = position < 0 ? '' : isBatch()
+    ? `Imagen ${position + 1}/${list.length}` : `Imagen ${position + 1} de ${list.length}`;
   $('prev').disabled = busy || neighbor(list, -1) === undefined;
   $('next').disabled = busy || neighbor(list, 1) === undefined;
 }
 
 function updateControls() {
+  $('mode').disabled = busy || !brushes.length;
   $('reviewer').disabled = busy || !!fixedReviewer;
   for (const id of filters) $(id).disabled = busy;
   for (const id of ['fit', 'zoom', 'save', 'done', 'pointType', 'status', 'note', 'heatmapToggle', 'referenceToggle', 'undo']) {
@@ -267,15 +349,175 @@ function updateControls() {
   $('heatmapToggle').disabled ||= !heatmapAvailable;
   $('undo').disabled ||= !undoHistory.length;
   for (const id of ['comparisonToggle', 'comparisonRegionsToggle']) {
-    $(id).hidden = !ready || !comparison();
+    $(id).hidden = !ready || !record?.ai_annotations;
     $(id).disabled = busy || !ready;
   }
   $('drawRegion').hidden = !ready || !regionTools();
   $('drawRegion').disabled = busy || !ready;
   $('comparisonItem').disabled = busy || !ready || $('comparisonItem').options.length < 2;
-  $('changePointType').disabled = busy || !ready || selected < 0;
+  $('changePointType').disabled = busy || !ready || selectedPoint() < 0;
+  deleteButton.disabled = busy || !ready;
   for (const button of document.querySelectorAll('#points button, #regions button')) button.disabled = busy;
-  updateComparisonActions();
+  updateSyntheticControls();
+}
+
+function updateSyntheticFilters() {
+  const sources = isBatch() ? rows.filter(entry => entry.scratch_batch) : rows;
+  const batches = [...new Set(sources.map(entry => entry.synthetic_batch).filter(Boolean))].sort();
+  const batch = $('syntheticBatch'), previous = batch.value;
+  batch.replaceChildren(new Option('Todos los lotes', ''), ...batches.map(name => new Option(name)));
+  batch.value = batches.includes(previous) ? previous : '';
+  const tower = $('syntheticTower'), selected = tower.value, split = $('syntheticSplit').value;
+  const towers = [...new Set(sources.filter(entry => entry.synthetic_batch &&
+    (!batch.value || entry.synthetic_batch === batch.value) && (!split || entry.record.split === split))
+    .map(entry => entry.record.tower_id))].sort();
+  tower.replaceChildren(new Option('Todas', ''), ...towers.map(name => new Option(name)));
+  tower.value = towers.includes(selected) ? selected : '';
+}
+
+function draftChanged(draft, version = rows[index]?.version) {
+  return draft.parts.length > 0 && (!draft.saved || draft.parts.length !== draft.saved.parts.length ||
+    draft.saved.version !== version ||
+    draft.parts.some((part, i) => part !== draft.saved.parts[i]));
+}
+
+function syntheticCenters() {
+  const used = new Set((record?.objects.center ?? []).map(point => point.join(',')));
+  return (syntheticDrafts.get(index)?.parts ?? []).flatMap(part => part.centers.filter(point => {
+    const key = point.join(',');
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  }));
+}
+
+function updateSyntheticControls() {
+  for (const id of ['syntheticBatch', 'syntheticSplit', 'syntheticTower']) $(id).disabled = busy;
+  for (const id of ['brushKind', 'brushColor', 'brushWidth', 'brushIntensity', 'variantLabels']) $(id).disabled = busy || !ready;
+  if (!isSynthetic()) return;
+  if (isBatch()) {
+    for (const button of $('batchMarks').querySelectorAll('button')) button.disabled = busy || !ready;
+    return;
+  }
+  const draft = syntheticDrafts.get(index), count = draft?.parts.length ?? 0;
+  const changed = !!draft && draftChanged(draft);
+  $('undo').disabled = busy || !ready || !count;
+  $('saveVariant').disabled = busy || !ready || !changed;
+  $('newVariant').hidden = !ready || changed || !draft?.saved;
+  $('newVariant').disabled = busy;
+  const train = rows[index]?.synthetic_train;
+  $('syntheticSummary').textContent = ready
+    ? `${count} ${count === 1 ? 'trazo' : 'trazos'} · ${syntheticCenters().length} centros nuevos` : '';
+  $('syntheticOutput').textContent = ready ? [
+    train ? '' : 'Esta variante queda fuera del entrenamiento por la partición o la torre de origen.',
+    draft?.saved && !changed ? `Copia: ${draft.saved.result.file_name} · Manifiesto: ${draft.saved.result.manifest}` : '',
+  ].filter(Boolean).join(' ') : '';
+}
+
+function renderPatches() {
+  const parts = mode === 'synthetic' && ready ? syntheticDrafts.get(index)?.parts ?? [] : [];
+  $('brushPatches').replaceChildren(...parts.map(({url, box: [x, y, width, height]}) =>
+    svg('image', {href: url, x, y, width, height})));
+  drawMarkers();
+}
+
+function undoBrush() {
+  const draft = syntheticDrafts.get(index);
+  if (!ready || busy || !draft?.parts.length) return;
+  cancelGesture();
+  draft.parts.pop();
+  renderPatches();
+  updateSyntheticControls();
+  message(draftChanged(draft) ? 'Variante sin guardar' : 'Último trazo quitado');
+}
+
+function postSynthetic(action, data) {
+  return request(`/api/synthetic/${action}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({index, version: rows[index].version, ...data}),
+  });
+}
+
+function applyMode(nextMode) {
+  mode = nextMode;
+  document.body.classList.toggle('synthetic', isSynthetic());
+  document.body.classList.toggle('scratch-batch', isBatch());
+  if (isSynthetic()) updateSyntheticFilters();
+}
+
+function renderBatchMarks() {
+  const marks = batchVariant?.marks ?? [];
+  $('batchTitle').textContent = `Raspones del lote (${marks.length})`;
+  $('batchMarks').replaceChildren(...marks.map(({width, intensity, centers}, i) => {
+    const row = document.createElement('div');
+    row.className = 'point';
+    const focus = document.createElement('button');
+    focus.textContent = `${i + 1} · ${width} px · ${intensity}%`;
+    focus.setAttribute('aria-label', `Ver raspón ${i + 1}, ${width} píxeles, intensidad ${intensity}%`);
+    focus.onclick = () => focusMark(centers.length === 1 ? centers[0] : regionBetween(...centers));
+    const remove = document.createElement('button');
+    remove.textContent = 'Quitar';
+    remove.setAttribute('aria-label', `Quitar raspón ${i + 1}`);
+    remove.onclick = () => removeBatchStroke(i);
+    row.append(focus, remove);
+    return row;
+  }));
+}
+
+function removeBatchStroke(strokeIndex) {
+  const current = index, list = indices();
+  const next = neighbor(list, 1) ?? neighbor(list, -1);
+  const previousCamera = camera, wasFitted = fitted;
+  return navigate(async () => {
+    message('Quitando raspón…');
+    const {remaining} = await postSynthetic('batch/remove', {
+      batch_version: batchVariant.version, stroke_index: strokeIndex,
+    });
+    if (remaining) {
+      await openImage(current);
+      fitted = wasFitted;
+      if (!fitted) setCamera(previousCamera.scale, previousCamera.x, previousCamera.y);
+      message('Raspón quitado y variante guardada');
+    } else {
+      rows[current].scratch_batch = false;
+      updateSyntheticFilters();
+      progress();
+      await openImage(next);
+      message('Se quitó la variante del lote al borrar su último raspón');
+    }
+  });
+}
+
+function previewBrush(stroke) {
+  if (!stroke.points.length) return;
+  return navigate(async () => {
+    message('Aplicando pincel…');
+    const {png, box, centers} = await postSynthetic('preview', {stroke});
+    const draft = syntheticDrafts.get(index) ?? {parts: []};
+    draft.parts.push({stroke, box, centers, url: `data:image/png;base64,${png}`});
+    syntheticDrafts.set(index, draft);
+    renderPatches();
+    message('Variante sin guardar');
+  });
+}
+
+function saveVariant(advance = false) {
+  const draft = syntheticDrafts.get(index);
+  if (!ready || busy || gesture?.type === 'brush') return;
+  if (!draft?.parts.length) {
+    message('Agregá un trazo para guardar una variante.');
+    return;
+  }
+  const next = advance ? neighbor(indices(), 1) : undefined;
+  return navigate(async () => {
+    if (draftChanged(draft)) {
+      message('Guardando variante…');
+      const result = await postSynthetic('save', {strokes: draft.parts.map(part => part.stroke)});
+      draft.saved = {parts: [...draft.parts], result, version: rows[index].version};
+    }
+    if (next !== undefined) await openImage(next);
+    else message(advance ? 'Variante guardada. Es la última imagen del filtro.' : 'Variante guardada');
+  });
 }
 
 function mark() {
@@ -299,7 +541,11 @@ function flush() {
           center: centers().filter(([, , type]) => type === 'center').map(([x, y]) => [x, y]),
           ignore: centers().filter(([, , type]) => type === 'ignore').map(([x, y]) => [x, y]),
         },
-        ...(regionTools() || record.ignore_regions_xyxy ? {ignore_regions_xyxy: editableRegions} : {}),
+        ...(regionTools() || record.ignore_regions_xyxy ? {ignore_regions_xyxy: editableRegions.map(({box}) => box)} : {}),
+        ...(record.ai_annotations ? {ai_annotations: {
+          centers: centers().filter(([, , , ai]) => ai).map(([x, y]) => [x, y]),
+          regions: editableRegions.filter(({ai}) => ai).map(({box}) => box),
+        }} : {}),
         status: $('status').value, note: $('note').value,
         reviewer: activeReviewer, rechecked: !!record.rechecked,
       };
@@ -347,7 +593,7 @@ function resetHeatmap() {
 }
 
 function updateHeatmap() {
-  const visible = ready && heatmapAvailable && showHeatmap;
+  const visible = !isSynthetic() && ready && heatmapAvailable && showHeatmap;
   $('heatmapToggle').setAttribute('aria-pressed', visible);
   $('heatmapLayer').style.display = visible && heatmapUrl ? '' : 'none';
   $('heatmapStatus').textContent = visible && !heatmapUrl ? 'Calculando mapa…' : '';
@@ -379,14 +625,18 @@ function clearImage() {
   ready = false;
   index = -1;
   record = null;
-  selected = -1;
+  selection = null;
+  editablePoints = [];
   editableRegions = [];
+  batchVariant = null;
+  renderBatchMarks();
   setRegionMode(false);
   undoHistory = [];
   resetHeatmap();
   if (photoUrl) URL.revokeObjectURL(photoUrl);
   photoUrl = null;
   $('photo').removeAttribute('href');
+  $('brushPatches').replaceChildren();
   canvas.style.display = 'none';
   $('zoomText').textContent = '—';
   $('filename').textContent = '';
@@ -402,23 +652,32 @@ function clearImage() {
 async function openImage(next) {
   clearImage();
   if (next === undefined) {
-    message(activeReviewer ? 'No hay imágenes con este filtro.' : 'Elegí tu nombre para abrir el lote.');
+    message(isSynthetic() ? 'No hay imágenes revisadas en este filtro.'
+      : activeReviewer ? 'No hay imágenes con este filtro.' : 'Elegí tu nombre para abrir el lote.');
     return;
   }
   index = next;
   record = structuredClone(rows[next].record);
+  const aiCenters = new Set(record.ai_annotations?.centers.map(point => point.join(',')));
+  const aiRegions = new Set(record.ai_annotations?.regions.map(box => box.join(',')));
   editablePoints = [
-    ...record.objects.center.map(([x, y]) => [x, y, 'center']),
-    ...(record.objects.ignore ?? []).map(([x, y]) => [x, y, 'ignore']),
+    ...record.objects.center.map(([x, y]) => [x, y, 'center', aiCenters.has(`${x},${y}`)]),
+    ...(record.objects.ignore ?? []).map(([x, y]) => [x, y, 'ignore', aiCenters.has(`${x},${y}`)]),
   ];
-  editableRegions = record.ignore_regions_xyxy ?? [];
+  editableRegions = (record.ignore_regions_xyxy ?? []).map(box => ({box, ai: aiRegions.has(box.join(','))}));
   $('filename').textContent = `${record.file_name} · ${record.width} × ${record.height} px`;
   $('status').value = record.status;
   $('note').value = record.note || '';
   $('reviewDetails').open = !!record.note || record.status === 'needs_review';
   populate();
   message('Cargando imagen…');
-  const imageResponse = await fetch('/api/image?index=' + next);
+  let imagePath = '/api/image?index=' + next;
+  if (isBatch()) {
+    batchVariant = await request('/api/synthetic/batch?index=' + next);
+    imagePath = `/api/synthetic/batch/image?index=${next}&version=${batchVariant.version}`;
+    renderBatchMarks();
+  }
+  const imageResponse = await fetch(imagePath);
   if (!imageResponse.ok) {
     const error = await imageResponse.json().catch(() => ({}));
     throw Error(error.error || 'No se pudo cargar la imagen.');
@@ -441,12 +700,18 @@ async function openImage(next) {
   $('photo').setAttribute('href', photoUrl);
   canvas.style.display = '';
   ready = true;
+  if (isBatch()) localStorage.setItem(lastBatchImageKey, batchImageKey(record));
   fit();
-  renderPoints();
-  renderComparison();
+  if (isSynthetic()) renderPatches();
+  else {
+    renderPoints();
+    renderComparison();
+  }
   updateHeatmap();
   viewport.focus({preventScroll: true});
-  message(fixedReviewer ? 'Marcá los centros nuevos' : 'Marcá el centro de cada daño');
+  const draft = syntheticDrafts.get(index);
+  message(isBatch() ? 'Variante del lote' : isSynthetic() ? (draft && draftChanged(draft) ? 'Variante sin guardar' : 'Pintá sobre el recubrimiento')
+    : aiCenters.size || aiRegions.size ? 'Revisá las marcas de IA' : 'Marcá el centro de cada daño');
 }
 
 function go(next) {
@@ -458,7 +723,7 @@ function go(next) {
 }
 
 function done() {
-  if (!ready || busy) return;
+  if (!ready || busy || isSynthetic()) return;
   return navigate(async () => {
     if (!fixedReviewer && (inRound(rows[index]) || isReviewed(rows[index]))) record.rechecked = true;
     $('status').value = 'reviewed';
@@ -481,15 +746,22 @@ function svg(tag, attributes) {
   return element;
 }
 
-function regionMarker([x0, y0, x1, y1], suggested = false) {
+function regionMarker([x0, y0, x1, y1], ai = false) {
+  const color = ai ? 'var(--proposal-region)' : 'var(--region)';
   return svg('rect', {x: x0, y: y0, width: x1 - x0, height: y1 - y0,
-    fill: 'var(--region)', 'fill-opacity': suggested ? .08 : .18,
-    stroke: 'var(--region)', 'stroke-width': 2, 'stroke-dasharray': suggested ? '5 3' : 'none',
+    fill: color, 'fill-opacity': ai ? .12 : .18,
+    stroke: color, 'stroke-width': 2, 'stroke-dasharray': ai ? '5 3' : 'none',
     'vector-effect': 'non-scaling-stroke'});
 }
 
 function drawRegions() {
-  const regions = editableRegions.map(box => regionMarker(box));
+  const regions = editableRegions.flatMap(({box, ai}, i) => {
+    if (ai && !showAIRegions && !isSynthetic()) return [];
+    const marker = regionMarker(box, ai);
+    marker.setAttribute('data-region', i);
+    if (selection?.kind === 'region' && selection.index === i) marker.setAttribute('stroke', '#fff');
+    return marker;
+  });
   if (gesture?.type === 'region' && gesture.preview) regions.push(regionMarker(gesture.preview));
   $('regionsLayer').replaceChildren(...regions);
 }
@@ -498,33 +770,24 @@ function drawMarkers() {
   const references = $('references'), annotations = $('annotations');
   references.replaceChildren();
   annotations.replaceChildren();
-  $('comparisonLayer').replaceChildren();
+  $('brushCenters').replaceChildren();
   $('referenceToggle').setAttribute('aria-pressed', ready && showReferences);
-  $('comparisonToggle').setAttribute('aria-pressed', ready && !!comparison() && showComparison);
-  $('comparisonRegionsToggle').setAttribute('aria-pressed', ready && !!comparison() && showComparisonRegions);
+  $('comparisonToggle').setAttribute('aria-pressed', ready && !!record?.ai_annotations && showAICenters);
+  $('comparisonRegionsToggle').setAttribute('aria-pressed', ready && !!record?.ai_annotations && showAIRegions);
   drawRegions();
+  positionDeleteButton();
   if (!ready) return;
   const r = 6 / camera.scale;
-  const proposals = comparison();
-  const comparisonLayer = $('comparisonLayer');
-  if (showComparisonRegions && proposals) {
-    comparisonLayer.append(...proposals.regions.map(box => regionMarker(box, true)));
-  }
-  if (showComparison && proposals) {
-    comparisonLayer.append(...proposals.centers.map(([x, y]) => svg('circle', {cx: x, cy: y, r: r * 1.14,
-      fill: 'none', stroke: 'var(--proposal)', 'stroke-width': 2.5,
-      'vector-effect': 'non-scaling-stroke'})));
-  }
-  if (showReferences) {
+  if (showReferences && !isSynthetic()) {
     for (const [x, y] of rows[index].reference_centers ?? []) {
       references.append(svg('circle', {cx: x, cy: y, r: r * 1.45, fill: 'none',
         stroke: 'var(--reference)', 'stroke-width': 2, 'stroke-dasharray': '3 2',
         'vector-effect': 'non-scaling-stroke'}));
     }
   }
-  centers().forEach(([x, y, type], i) => {
-    const color = i === selected ? '#fff' : type === 'ignore' ? '#f0a6ff' : 'var(--point)';
-    const marker = svg('g', {'data-point': i});
+  centers().forEach(([x, y, type, ai], i) => {
+    const color = i === selectedPoint() ? '#fff' : type === 'ignore' ? '#f0a6ff' : ai ? 'var(--proposal)' : 'var(--point)';
+    const marker = svg('g', {'data-point': i, display: ai && !showAICenters && !isSynthetic() ? 'none' : 'inline'});
     marker.append(
       svg('circle', {cx: x, cy: y, r: r * 1.3, fill: 'transparent'}),
       svg('circle', {cx: x, cy: y, r, fill: 'none', stroke: '#000', 'stroke-width': 4,
@@ -541,6 +804,25 @@ function drawMarkers() {
     marker.append(number);
     annotations.append(marker);
   });
+  if (isSynthetic()) {
+    const marks = isBatch() ? (batchVariant?.marks ?? []).flatMap(({centers}, i) =>
+      centers.map(([x, y]) => [x, y, i + 1])) : syntheticCenters();
+    for (const [cx, cy, label] of marks) {
+      $('brushCenters').append(
+        svg('circle', {cx, cy, r, fill: 'none', stroke: '#000', 'stroke-width': 4,
+          'vector-effect': 'non-scaling-stroke'}),
+        svg('circle', {cx, cy, r, fill: 'none', stroke: '#ff895e', 'stroke-width': 2,
+          'vector-effect': 'non-scaling-stroke'}),
+        svg('circle', {cx, cy, r: r / 4, fill: '#ff895e'}),
+      );
+      if (label) {
+        const number = svg('text', {x: cx + r, y: cy - r, fill: '#ff895e', 'font-size': 13 / camera.scale,
+          stroke: '#000', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'paint-order': 'stroke'});
+        number.textContent = label;
+        $('brushCenters').append(number);
+      }
+    }
+  }
   if (gesture?.type === 'point' && gesture.preview) previewPoint();
 }
 
@@ -548,43 +830,43 @@ function renderPoints() {
   const list = $('points');
   list.replaceChildren();
   const points = ready ? centers() : [];
-  const label = fixedReviewer ? 'Centros nuevos' : 'Centros editables';
+  const selected = selectedPoint();
+  const label = 'Centros editables';
   $('pointCount').textContent = ready ? `${label} (${points.length})` : label;
   const changeType = $('changePointType');
-  changeType.hidden = !comparison() || selected < 0;
+  changeType.hidden = !fixedReviewer || selected < 0;
   changeType.textContent = points[selected]?.[2] === 'ignore' ? 'Confirmar punto seleccionado' : 'Pasar punto a dudoso';
   changeType.disabled = busy || selected < 0;
-  points.forEach(([x, y, type], i) => {
+  points.forEach(([x, y, type, ai], i) => {
     const row = document.createElement('div');
     row.className = 'point';
     const select = document.createElement('button');
-    select.textContent = `${i + 1} · ${type === 'ignore' ? 'Dudoso' : 'Confirmado'} · (${Math.round(x)}, ${Math.round(y)})`;
+    select.textContent = `${i + 1} · ${ai ? 'Centro IA · ' : ''}${type === 'ignore' ? 'Dudoso' : 'Confirmado'} · (${Math.round(x)}, ${Math.round(y)})`;
     select.setAttribute('aria-pressed', i === selected);
-    select.onclick = () => { selectPoint(i); viewport.focus({preventScroll: true}); };
+    select.onclick = () => { selectAnnotation({kind: 'point', index: i}); viewport.focus({preventScroll: true}); };
     const remove = document.createElement('button');
     remove.textContent = '×';
     remove.setAttribute('aria-label', `Borrar centro ${i + 1}`);
-    remove.onclick = () => { removePoint(i); viewport.focus({preventScroll: true}); };
+    remove.onclick = () => { removeAnnotation({kind: 'point', index: i}); viewport.focus({preventScroll: true}); };
     row.append(select, remove);
     list.append(row);
   });
   $('regionsPanel').hidden = !ready || !editableRegions.length;
-  $('regions').replaceChildren(...editableRegions.map((box, i) => {
+  $('regions').replaceChildren(...editableRegions.map(({box, ai}, i) => {
     const row = document.createElement('div');
     row.className = 'point';
     const focus = document.createElement('button');
-    focus.textContent = `Zona ${i + 1} · ${box.map(Math.round).join(', ')}`;
-    focus.onclick = () => focusMark(box);
+    focus.textContent = `${ai ? 'Duda IA' : 'Zona'} ${i + 1} · ${box.map(Math.round).join(', ')}`;
+    focus.setAttribute('aria-pressed', selection?.kind === 'region' && selection.index === i);
+    focus.onclick = () => {
+      selectAnnotation({kind: 'region', index: i});
+      focusMark(box);
+      viewport.focus({preventScroll: true});
+    };
     const remove = document.createElement('button');
     remove.textContent = '×';
     remove.setAttribute('aria-label', `Quitar zona ${i + 1}`);
-    remove.onclick = () => {
-      if (busy) return;
-      cancelGesture();
-      remember();
-      editableRegions.splice(i, 1);
-      pointsChanged();
-    };
+    remove.onclick = () => { removeAnnotation({kind: 'region', index: i}); viewport.focus({preventScroll: true}); };
     row.append(focus, remove);
     return row;
   }));
@@ -592,40 +874,33 @@ function renderPoints() {
 
 function renderComparison() {
   const proposals = comparison();
-  $('comparisonPanel').hidden = !ready || !proposals;
-  $('comparisonItem').replaceChildren(new Option('Elegí una marca', ''));
-  if (!ready || !proposals) return;
+  const panel = $('comparisonPanel'), item = $('comparisonItem');
+  const aiPoints = centers().flatMap(([x, y, , ai], i) =>
+    ai ? [new Option(`Centro IA ${i + 1} · (${Math.round(x)}, ${Math.round(y)})`, `point:${i}`)] : []);
+  const aiRegions = editableRegions.flatMap(({box, ai}, i) =>
+    ai ? [new Option(`Duda IA ${i + 1} · (${box.map(Math.round).join(', ')})`, `region:${i}`)] : []);
+  panel.hidden = !ready || !(proposals || aiPoints.length || aiRegions.length);
+  item.replaceChildren(new Option('Elegí una marca', ''), ...aiPoints, ...aiRegions);
+  if (panel.hidden) return;
+  syncComparisonSelection();
   const references = rows[index].reference_centers.length;
   const visibility = {
     adequate: 'Visibilidad adecuada', limited: 'Visibilidad limitada', unassessable: 'No evaluable',
-  }[proposals.visibility];
+  }[proposals?.visibility];
   $('comparisonInfo').textContent = [
-    `${references} de referencia`, `${proposals.centers.length} de IA`, `${proposals.regions.length} zonas dudosas`, visibility,
+    `${references} de referencia`, `Centros IA (${aiPoints.length})`, `Dudas IA (${aiRegions.length})`, visibility,
   ].filter(Boolean).join(' · ');
-  $('comparisonNote').textContent = proposals.note;
-  $('comparisonActions').hidden = !proposals.centers.length && !proposals.regions.length;
-  $('comparisonItem').append(
-    ...proposals.centers.map(([x, y], i) => new Option(`Centro IA ${i + 1} · (${x}, ${y})`, `center:${i}`)),
-    ...proposals.regions.map((box, i) => new Option(`Duda IA ${i + 1} · (${box.join(', ')})`, `region:${i}`)),
-  );
+  $('comparisonNote').textContent = proposals?.note ?? '';
 }
 
-function selectedComparison() {
-  const [kind, position] = $('comparisonItem').value.split(':');
-  return {
-    kind,
-    mark: comparison()?.[kind === 'region' ? 'regions' : 'centers'][position],
-  };
+function isAIMark(annotation) {
+  if (!annotation) return false;
+  const {kind, index} = annotation;
+  return kind === 'point' ? centers()[index]?.[3] : editableRegions[index]?.ai;
 }
 
-function updateComparisonActions() {
-  const {kind, mark} = selectedComparison();
-  $('takeProposal').hidden = kind === 'region';
-  $('takeProposal').disabled = busy || !ready || !mark || kind !== 'center' ||
-    centers().some(([x, y, type]) => type === 'center' && x === mark[0] && y === mark[1]);
-  $('takeRegion').hidden = kind !== 'region';
-  $('takeRegion').disabled = busy || !ready || !mark || kind !== 'region' ||
-    editableRegions.some(box => box.every((value, i) => value === mark[i]));
+function syncComparisonSelection() {
+  $('comparisonItem').value = isAIMark(selection) ? `${selection.kind}:${selection.index}` : '';
 }
 
 function focusMark(mark) {
@@ -639,14 +914,19 @@ function focusMark(mark) {
   setCamera(scale, viewport.clientWidth / 2 - x * scale, viewport.clientHeight / 2 - y * scale);
 }
 
-function selectPoint(i) {
-  selected = i;
+function selectAnnotation(next) {
+  selection = next;
+  if (isAIMark(selection)) {
+    if (selection.kind === 'point') showAICenters = true;
+    else showAIRegions = true;
+  }
+  syncComparisonSelection();
   drawMarkers();
   renderPoints();
 }
 
 function remember() {
-  undoHistory.push({points: structuredClone(centers()), regions: structuredClone(editableRegions), selected});
+  undoHistory.push({points: structuredClone(centers()), regions: structuredClone(editableRegions), selection});
   if (undoHistory.length > 100) undoHistory.shift();
 }
 
@@ -654,29 +934,59 @@ function pointsChanged() {
   mark();
   drawMarkers();
   renderPoints();
+  renderComparison();
   updateControls();
 }
 
 function undo() {
+  if (isBatch()) return;
+  if (isSynthetic()) return undoBrush();
   if (!ready || busy || !undoHistory.length) return;
   cancelGesture();
   const previous = undoHistory.pop();
   editablePoints = previous.points;
   editableRegions = previous.regions;
-  selected = previous.selected;
+  selection = previous.selection;
   pointsChanged();
 }
 
-function removePoint(i) {
-  if (!ready || busy || i < 0) return;
+function removeAnnotation(annotation = selection) {
+  if (!ready || busy || !annotation || isSynthetic()) return;
+  const {kind, index} = annotation;
   cancelGesture();
   remember();
-  centers().splice(i, 1);
-  selected = -1;
+  const items = kind === 'point' ? centers() : editableRegions;
+  items.splice(index, 1);
+  selection = null;
   pointsChanged();
 }
 
 const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
+
+function positionDeleteButton() {
+  deleteButton.hidden = true;
+  if (!ready || !selection) return;
+  const {kind, index} = selection;
+  const point = kind === 'point';
+  if (isAIMark(selection) && !(point ? showAICenters : showAIRegions)) return;
+  const mark = point
+    ? (gesture?.type === 'point' && gesture.preview) || centers()[index]
+    : editableRegions[index].box;
+  const [x0, y0] = mark;
+  const [x1, y1] = point ? [x0, y0] : mark.slice(2);
+  const left = Math.max(0, camera.x + x0 * camera.scale);
+  const right = Math.min(viewport.clientWidth, camera.x + x1 * camera.scale);
+  const top = Math.max(0, camera.y + y0 * camera.scale);
+  const bottom = Math.min(viewport.clientHeight, camera.y + y1 * camera.scale);
+  if (left > right || top > bottom) return;
+  const gap = point ? 10 : 5;
+  const above = top - gap - 28;
+  deleteButton.style.left = `${clamp((left + right) / 2, 14, viewport.clientWidth - 14)}px`;
+  deleteButton.style.top = `${above >= 2 ? above : clamp(top + gap, 2, viewport.clientHeight - 30)}px`;
+  deleteButton.setAttribute('aria-label', `Borrar ${point ? 'punto' : 'zona'} ${index + 1}`);
+  deleteButton.hidden = false;
+}
+
 function fitScale() {
   return Math.min(1, Math.max(0.01, Math.min(
     (viewport.clientWidth - 2 * padding) / record.width,
@@ -699,6 +1009,7 @@ function setCamera(scale, x, y) {
   zoom.value = scale * 100;
   $('zoomText').textContent = Math.round(scale * 100) + '%';
   if (scaleChanged) drawMarkers();
+  else positionDeleteButton();
 }
 
 function fit() {
@@ -740,9 +1051,20 @@ function setRegionMode(enabled) {
   drawingRegion = enabled;
   $('drawRegion').setAttribute('aria-pressed', enabled);
   viewport.classList.toggle('drawing', enabled);
-  $('gestureHint').textContent = enabled
-    ? 'Arrastrá para dibujar una zona dudosa · Esc para volver a marcar centros'
-    : 'Rueda para ampliar · Espacio + arrastrar o botón central para mover · Clic para marcar · Supr para borrar';
+  $('gestureHint').textContent = isBatch()
+    ? 'Elegí un raspón para ampliarlo · Rueda para ampliar · Arrastrá para mover la foto'
+    : isSynthetic()
+    ? 'Clic o arrastrá para pintar · Rueda para ampliar · Espacio + arrastrar para mover la foto · Enter para guardar y avanzar'
+    : enabled
+    ? 'Arrastrá para dibujar una zona dudosa · Espacio + arrastrar para mover la foto · C o Esc para volver a marcar centros'
+    : 'Rueda para ampliar · Arrastrá para mover la foto · Clic para marcar · Supr para borrar';
+}
+
+function toggleRegionMode() {
+  if (!ready || busy || !regionTools() || isSynthetic()) return;
+  cancelGesture();
+  setRegionMode(!drawingRegion);
+  viewport.focus({preventScroll: true});
 }
 
 function updateCursor() {
@@ -757,6 +1079,7 @@ function cancelGesture() {
   if (viewport.hasPointerCapture(pointerId)) viewport.releasePointerCapture(pointerId);
   if (type === 'point') drawMarkers();
   if (type === 'region') drawRegions();
+  if (type === 'brush') $('brushGuide').replaceChildren();
   updateCursor();
 }
 
@@ -764,6 +1087,24 @@ function previewPoint() {
   const [x, y] = centers()[gesture.point];
   const [nextX, nextY] = gesture.preview;
   $('annotations').children[gesture.point].setAttribute('transform', `translate(${nextX - x} ${nextY - y})`);
+  positionDeleteButton();
+}
+
+function extendBrush(position, finish = false) {
+  const [x, y] = position;
+  if (x < camera.x || y < camera.y || x >= camera.x + record.width * camera.scale ||
+      y >= camera.y + record.height * camera.scale) return;
+  const {stroke} = gesture;
+  const point = imagePoint(position), last = stroke.points.at(-1);
+  if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) < (finish ? 1 : Math.max(1, stroke.width / 16))) return;
+  if (stroke.points.length >= maxStrokePoints) stroke.points = stroke.points.filter((_, i) => i % 2 === 0);
+  stroke.points.push(point);
+  const [startX, startY] = stroke.points[0];
+  $('brushGuide').replaceChildren(svg('path', {
+    d: `M ${startX} ${startY} L ${startX + .01} ${startY} ${stroke.points.map(p => `L ${p.join(' ')}`).join(' ')}`,
+    fill: 'none', stroke: '#ffd09a', 'stroke-width': stroke.width, 'stroke-linejoin': 'round',
+    'stroke-linecap': 'round', 'stroke-opacity': .42,
+  }));
 }
 
 viewport.addEventListener('wheel', event => {
@@ -775,25 +1116,43 @@ viewport.addEventListener('wheel', event => {
 }, {passive: false});
 
 viewport.addEventListener('pointerdown', event => {
-  if (!ready || busy || gesture || !event.isPrimary) return;
-  const pan = event.button === 1 || (spaceHeld && event.button === 0);
-  if (!pan && (event.button !== 0 || !canvas.contains(event.target))) return;
+  if (!ready || busy || gesture || !event.isPrimary || event.target === deleteButton) return;
+  const pan = event.button === 1 || ((spaceHeld || isBatch()) && event.button === 0);
+  const onImage = canvas.contains(event.target);
+  if (!pan && (event.button !== 0 || ((drawingRegion || isSynthetic()) && !onImage))) return;
+  if (!pan && isSynthetic() && (syntheticDrafts.get(index)?.parts.length ?? 0) >= maxStrokes) {
+    message(`La variante admite hasta ${maxStrokes} trazos. Guardala para empezar otra.`, true);
+    return;
+  }
   event.preventDefault();
   viewport.focus({preventScroll: true});
   const [x, y] = position(event);
   const point = event.target.closest('[data-point]');
   gesture = {
     pointerId: event.pointerId, x, y, cameraX: camera.x, cameraY: camera.y,
-    type: pan ? 'pan' : drawingRegion ? 'region' : point ? 'point' : 'click',
+    type: pan ? 'pan' : isSynthetic() ? 'brush' : drawingRegion ? 'region' : point ? 'point' : 'surface',
   };
+  if (gesture.type === 'surface') {
+    const region = event.target.closest('[data-region]');
+    gesture.region = !event.shiftKey && region ? Number(region.dataset.region) : null;
+    gesture.onImage = onImage;
+  }
   if (gesture.type === 'point') {
     const i = Number(point.dataset.point);
     gesture.point = i;
     gesture.grabX = (x - camera.x) / camera.scale - centers()[i][0];
     gesture.grabY = (y - camera.y) / camera.scale - centers()[i][1];
-    selectPoint(i);
+    selectAnnotation({kind: 'point', index: i});
   }
   if (gesture.type === 'region') gesture.start = imagePoint([x, y], true);
+  if (gesture.type === 'brush') {
+    gesture.stroke = {
+      kind: $('brushKind').value, width: Number($('brushWidth').value), intensity: Number($('brushIntensity').value),
+      seed: crypto.getRandomValues(new Uint32Array(1))[0], points: [],
+    };
+    if ($('brushColor').value) gesture.stroke.color = $('brushColor').value;
+    extendBrush([x, y]);
+  }
   viewport.setPointerCapture(event.pointerId);
   updateCursor();
 });
@@ -803,6 +1162,10 @@ viewport.addEventListener('pointermove', event => {
   const [x, y] = position(event);
   const dx = x - gesture.x, dy = y - gesture.y;
   gesture.moved ||= Math.hypot(dx, dy) > 3;
+  if (gesture.type === 'surface' && gesture.moved) {
+    gesture.type = 'pan';
+    updateCursor();
+  }
   if (gesture.type === 'pan') {
     fitted = false;
     setCamera(camera.scale, gesture.cameraX + dx, gesture.cameraY + dy);
@@ -812,25 +1175,39 @@ viewport.addEventListener('pointermove', event => {
   } else if (gesture.type === 'region') {
     gesture.preview = regionBetween(gesture.start, imagePoint([x, y], true));
     drawRegions();
-  }
+  } else if (gesture.type === 'brush') extendBrush([x, y]);
 });
 
 viewport.addEventListener('pointerup', event => {
   if (gesture?.pointerId !== event.pointerId) return;
-  const {type, moved, point, preview, start} = gesture;
+  if (gesture.type === 'brush') {
+    extendBrush(position(event), true);
+    const {stroke} = gesture;
+    cancelGesture();
+    previewBrush(stroke);
+    return;
+  }
+  const {type, point, preview, start, region, onImage} = gesture;
   cancelGesture();
   if (type === 'region') {
     const box = regionBetween(start, imagePoint(position(event), true));
     if (box[2] - box[0] >= 3 && box[3] - box[1] >= 3) addRegion(box);
     return;
   }
-  if (type === 'pan' || (type === 'click' && moved) || (type === 'point' && !preview)) return;
+  if (type === 'pan' || (type === 'point' && !preview)) return;
+  if (type === 'surface') {
+    if (region !== null) {
+      selectAnnotation({kind: 'region', index: region});
+      return;
+    }
+    if (!onImage) return;
+  }
   const [x, y] = preview ?? imagePoint(position(event));
   if (centers().some(([px, py]) => x === px && y === py)) return;
   remember();
-  if (type === 'point') centers()[point] = [x, y, centers()[point][2]];
+  if (type === 'point') centers()[point].splice(0, 2, x, y);
   else {
-    selected = centers().length;
+    selection = {kind: 'point', index: centers().length};
     centers().push([x, y, $('pointType').value]);
   }
   pointsChanged();
@@ -847,25 +1224,34 @@ new ResizeObserver(() => {
 }).observe(viewport);
 
 function toggleReferences() {
-  if (!ready || busy || !fixedReviewer) return;
+  if (!ready || busy || !fixedReviewer || isSynthetic()) return;
   showReferences = !showReferences;
   drawMarkers();
 }
 
 function addRegion(box) {
-  if (editableRegions.some(region => region.every((value, i) => value === box[i]))) return;
+  if (editableRegions.some(region => region.box.every((value, i) => value === box[i]))) return;
   remember();
-  editableRegions.push([...box]);
+  selection = {kind: 'region', index: editableRegions.length};
+  editableRegions.push({box, ai: false});
   pointsChanged();
 }
 
 function toggleHeatmap() {
-  if (!ready || busy || !heatmapAvailable) return;
+  if (!ready || busy || !heatmapAvailable || isSynthetic()) return;
   showHeatmap = !showHeatmap;
   updateHeatmap();
 }
 
 document.addEventListener('keydown', event => {
+  if (mode === 'synthetic' && event.key === 'Enter' && !event.isComposing &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      (event.target.closest('#saveVariant, #brushWidth, #brushIntensity') ||
+        !event.target.closest('input,textarea,select,[contenteditable],button,summary,a'))) {
+    event.preventDefault();
+    if (!event.repeat) saveVariant(true);
+    return;
+  }
   if (event.target.closest('input,textarea,select,[contenteditable]')) return;
   const key = event.key.toLowerCase();
   if ((event.ctrlKey || event.metaKey) && key === 'z' && !event.shiftKey && !event.altKey) {
@@ -882,14 +1268,15 @@ document.addEventListener('keydown', event => {
   }
   if (event.repeat) return;
   const commands = {
+    c: toggleRegionMode,
     r: toggleReferences,
     h: toggleHeatmap,
     f: fit,
     arrowleft: () => go(neighbor(indices(), -1)),
     arrowright: () => go(neighbor(indices(), 1)),
-    backspace: () => removePoint(selected),
-    delete: () => removePoint(selected),
-    escape: () => { cancelGesture(); setRegionMode(false); if (ready) selectPoint(-1); },
+    backspace: () => removeAnnotation(),
+    delete: () => removeAnnotation(),
+    escape: () => { cancelGesture(); setRegionMode(false); if (ready) selectAnnotation(null); },
   };
   const command = key === 'enter' && !event.target.closest('button,summary,a') ? done : commands[key];
   if (command) {
@@ -909,56 +1296,38 @@ window.addEventListener('blur', () => {
   updateCursor();
 });
 window.addEventListener('beforeunload', event => {
-  if (dirty) { event.preventDefault(); event.returnValue = ''; }
+  if (dirty || [...syntheticDrafts.values()].some(draft => draftChanged(draft, draft.saved?.version))) {
+    event.preventDefault(); event.returnValue = '';
+  }
 });
 
 zoom.oninput = () => zoomAt(Number(zoom.value) / 100, viewport.clientWidth / 2, viewport.clientHeight / 2);
 $('fit').onclick = fit;
 $('undo').onclick = undo;
+deleteButton.onclick = () => { removeAnnotation(); viewport.focus({preventScroll: true}); };
 $('referenceToggle').onclick = toggleReferences;
 $('comparisonToggle').onclick = () => {
-  showComparison = !showComparison;
-  drawMarkers();
+  showAICenters = !showAICenters;
+  if (!showAICenters && selection?.kind === 'point' && isAIMark(selection)) selectAnnotation(null);
+  else drawMarkers();
 };
 $('comparisonRegionsToggle').onclick = () => {
-  showComparisonRegions = !showComparisonRegions;
-  drawMarkers();
+  showAIRegions = !showAIRegions;
+  if (!showAIRegions && selection?.kind === 'region' && isAIMark(selection)) selectAnnotation(null);
+  else drawMarkers();
 };
-$('drawRegion').onclick = () => {
-  cancelGesture();
-  setRegionMode(!drawingRegion);
+$('drawRegion').onclick = toggleRegionMode;
+$('comparisonItem').onchange = () => {
+  if (busy) return;
+  const [kind, value] = $('comparisonItem').value.split(':');
+  if (!kind) return selectAnnotation(null);
+  const index = Number(value);
+  selectAnnotation({kind, index});
+  focusMark(kind === 'point' ? centers()[index].slice(0, 2) : editableRegions[index].box);
   viewport.focus({preventScroll: true});
 };
-$('comparisonItem').onchange = () => {
-  const {kind, mark} = selectedComparison();
-  if (mark) {
-    if (kind === 'region') showComparisonRegions = true;
-    else showComparison = true;
-    focusMark(mark);
-    drawMarkers();
-  }
-  updateComparisonActions();
-};
-$('takeProposal').onclick = () => {
-  const {mark} = selectedComparison();
-  if (!mark || busy) return;
-  const [x, y] = mark;
-  const existing = centers().findIndex(([px, py]) => px === x && py === y);
-  if (centers()[existing]?.[2] === 'center') return;
-  cancelGesture();
-  remember();
-  selected = existing < 0 ? centers().length : existing;
-  centers()[selected] = [x, y, 'center'];
-  pointsChanged();
-};
-$('takeRegion').onclick = () => {
-  const {mark} = selectedComparison();
-  if (mark && !busy) {
-    cancelGesture();
-    addRegion(mark);
-  }
-};
 $('changePointType').onclick = () => {
+  const selected = selectedPoint();
   if (!ready || busy || selected < 0) return;
   cancelGesture();
   remember();
@@ -967,13 +1336,55 @@ $('changePointType').onclick = () => {
   pointsChanged();
 };
 $('heatmapToggle').onclick = toggleHeatmap;
-$('save').onclick = () => flush().catch(error => message(error.message, true));
+$('save').onclick = () => {
+  flush().catch(error => message(error.message, true));
+};
 $('done').onclick = done;
 $('status').onchange = mark;
 $('note').oninput = mark;
 $('prev').onclick = () => go(neighbor(indices(), -1));
 $('next').onclick = () => go(neighbor(indices(), 1));
 $('images').onchange = () => go(Number($('images').value));
+
+$('mode').onchange = () => {
+  const nextMode = $('mode').value;
+  navigate(async () => {
+    try { await flush(); } catch (error) { $('mode').value = mode; throw error; }
+    applyMode(nextMode);
+    progress();
+    const list = indices();
+    const current = list.includes(index) ? index : undefined;
+    await openImage(isBatch() ? (lastBatchImage(list) ?? current ?? list[0])
+      : (current ?? (isSynthetic() ? list[0] : firstToDo(list))));
+  });
+};
+
+for (const id of ['syntheticBatch', 'syntheticSplit', 'syntheticTower']) {
+  $(id).onchange = () => navigate(async () => {
+    updateSyntheticFilters();
+    progress();
+    const list = indices();
+    if (!list.includes(index) || !ready) await openImage(list[0]);
+  });
+}
+
+$('brushKind').onchange = () => {
+  $('brushWidth').value = brushes.find(brush => brush.kind === $('brushKind').value).width;
+  $('brushWidth').oninput();
+};
+$('brushWidth').oninput = () => { $('brushWidthValue').value = `${$('brushWidth').value} px`; };
+$('brushIntensity').oninput = () => { $('brushIntensityValue').value = `${$('brushIntensity').value}%`; };
+$('variantLabels').onclick = () => {
+  const hidden = viewport.classList.toggle('hide-labels');
+  $('variantLabels').setAttribute('aria-pressed', !hidden);
+};
+$('saveVariant').onclick = () => saveVariant();
+$('newVariant').onclick = () => {
+  syntheticDrafts.delete(index);
+  renderPatches();
+  updateSyntheticControls();
+  message('Pintá sobre el recubrimiento');
+};
 
 $('reviewer').onchange = () => {
   const reviewer = $('reviewer').value;
@@ -1006,6 +1417,16 @@ for (const id of filters) {
       throw Error('Reiniciá el servidor del etiquetador para cargar las referencias.');
     }
     rows = entries;
+    brushes = session.brushes ?? [];
+    maxStrokes = session.max_strokes;
+    maxStrokePoints = session.max_stroke_points;
+    $('brushKind').replaceChildren(...brushes.map(({kind, label}) => new Option(label, kind)));
+    if (brushes.length) $('brushKind').onchange();
+    const colors = session.brush_colors ?? [];
+    $('brushColor').replaceChildren(...colors.map(({color, label}) => new Option(label, color)));
+    $('brushColor').value = 'gray';
+    $('brushColorPicker').hidden = !colors.length;
+    $('brushIntensity').oninput();
     fixedReviewer = session.reviewer;
     heatmapAvailable = session.heatmap;
     if (fixedReviewer) {
@@ -1018,10 +1439,25 @@ for (const id of filters) {
       $('filter').querySelector('[value="unchecked"]').hidden = true;
       $('referenceToggle').hidden = false;
     }
+    const batchOption = $('mode').querySelector('[value="scratch-batch"]');
+    batchOption.hidden = !rows.some(entry => entry.scratch_batch && entry.synthetic_batch);
+    if (!batchOption.hidden && new URLSearchParams(location.search).get('mode') === 'scratch-batch') {
+      $('mode').value = 'scratch-batch';
+      applyMode('scratch-batch');
+    }
     $('heatmapToggle').hidden = !heatmapAvailable;
     populateTowers();
     progress();
-    await openImage(firstToDo(indices()));
+    const list = indices();
+    if (isBatch()) {
+      const url = new URL(location.href);
+      const requested = list.find(i => rows[i].record.file_name === url.searchParams.get('image'));
+      await openImage(requested ?? lastBatchImage(list) ?? list[0]);
+      if (requested !== undefined) {
+        url.searchParams.delete('image');
+        history.replaceState(history.state, '', url);
+      }
+    } else await openImage(firstToDo(list));
   } catch (error) {
     message(error.message, true);
   } finally {

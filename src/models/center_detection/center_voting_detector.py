@@ -14,7 +14,7 @@ from torchvision.models import (
 )
 from torchvision.transforms.functional import normalize, to_tensor
 
-from src.preprocessing.center_detection import load_center_split
+from src.preprocessing.center_detection.split import load_center_regions
 from src.utils.points import match_points
 
 from .base import BaseCenterDetector, CenterDetection
@@ -249,15 +249,16 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         el recall y F1 se calculan con los totales del split. Sin aciertos, las
         distancias se devuelven como NaN.
         """
-        samples = load_center_split(data, split)
+        annotations = load_center_regions(data, split)
         if device is not None:
             self.to(f"cuda:{device}" if str(device).isdigit() else device)
         return self._evaluate_samples(
-            samples,
+            [(row.path, row.points) for row in annotations],
             confidence=confidence,
             match_radius=match_radius,
             merge_radius=merge_radius,
             imgsz=imgsz,
+            ignore_regions=[row.ignore_regions for row in annotations],
         )
 
     def _evaluate_samples(
@@ -268,24 +269,32 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         match_radius: float,
         merge_radius: float,
         imgsz: int | None,
+        ignore_regions: list[np.ndarray] | None = None,
     ) -> dict[str, float]:
         """Calcula métricas sobre las muestras ya cargadas de un split."""
         tp = fp = fn = 0
         distances = []
         modes = [(module, module.training) for module in self.modules()]
         try:
-            for image, truth in samples:
+            for index, (image, truth) in enumerate(samples):
                 predictions = self.predict(
                     image, confidence, merge_radius=merge_radius, imgsz=imgsz
                 )
-                result = match_points(
-                    [prediction.center for prediction in predictions],
-                    truth,
-                    match_radius,
-                )
+                centers = [prediction.center for prediction in predictions]
+                result = match_points(centers, truth, match_radius)
                 tp += result["tp"]
                 fp += result["fp"]
                 fn += result["fn"]
+                if ignore_regions is not None and len(regions := ignore_regions[index]):
+                    matched = {prediction for prediction, _, _ in result["pairs"]}
+                    for prediction, (x, y) in enumerate(centers):
+                        if prediction in matched:
+                            continue
+                        inside = (
+                            (regions[:, 0] <= x) & (x < regions[:, 2])
+                            & (regions[:, 1] <= y) & (y < regions[:, 3])
+                        )
+                        fp -= int(inside.any())
                 distances.extend(distance for _, _, distance in result["pairs"])
         finally:
             for module, training in modes:

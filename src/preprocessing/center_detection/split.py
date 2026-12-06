@@ -3,10 +3,20 @@
 import json
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 import numpy as np
 
 from config.dataset import EXCLUDED_TOWERS
+
+
+class CenterAnnotation(NamedTuple):
+    path: Path
+    points: np.ndarray
+    ignored: np.ndarray
+    tower_id: str | None
+    source: str
+    ignore_regions: np.ndarray
 
 
 def load_center_split(
@@ -78,6 +88,19 @@ def load_center_annotations(
     images_dir: Path | None = None,
     required: bool = True,
 ) -> list[tuple[Path, np.ndarray, np.ndarray, str | None, str]]:
+    return [
+        (row.path, row.points, row.ignored, row.tower_id, row.source)
+        for row in load_center_regions(data, split, images_dir=images_dir, required=required)
+    ]
+
+
+def load_center_regions(
+    data: Path | str,
+    split: str,
+    *,
+    images_dir: Path | None = None,
+    required: bool = True,
+) -> list[CenterAnnotation]:
     """Carga los centros confirmados, dudosos y el origen de cada imagen.
 
     Usa el split registrado en el manifiesto y excluye las torres configuradas.
@@ -138,6 +161,16 @@ def load_center_annotations(
                 objects = row["objects"]
                 points = _read_points(objects["center"], "center", width, height)
                 ignored = _read_points(objects.get("ignore", []), "ignore", width, height)
+                boxes = row.get("ignore_regions_xyxy", [])
+                if not isinstance(boxes, list) or any(
+                    not isinstance(box, list)
+                    or len(box) != 4
+                    or any(type(coord) not in (int, float) for coord in box)
+                    or not (0 <= box[0] < box[2] <= width and 0 <= box[1] < box[3] <= height)
+                    for box in boxes
+                ):
+                    raise ValueError("ignore_regions_xyxy contiene rectángulos inválidos")
+                regions = np.asarray(boxes, dtype=float).reshape(-1, 4)
             except (KeyError, TypeError, ValueError, OverflowError) as exc:
                 raise ValueError(f"Registro inválido en {location}: {exc}") from exc
 
@@ -145,7 +178,9 @@ def load_center_annotations(
                 raise FileNotFoundError(
                     f"No se encontró la imagen de {location}: {image}"
                 )
-            samples[image] = (image, points, ignored, tower_id, row.get("source", "real"))
+            samples[image] = CenterAnnotation(
+                image, points, ignored, tower_id, row.get("source", "real"), regions
+            )
 
     if required and not samples:
         raise ValueError(f"{manifest} no contiene imágenes para el split {split!r}")

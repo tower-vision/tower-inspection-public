@@ -28,5 +28,5 @@ seed: 42
 # Radios en píxeles a escala original.
 validation: true
 val_confidence: 0.75
-val_match_radius: 10.0
-val_merge_radius: 12.0
+val_match_radius: 15.0
+val_merge_radius: 17.0

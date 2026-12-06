@@ -1,7 +1,7 @@
 """Dataset y dataloaders para el entrenamiento por votos de centro."""
 
 from collections import Counter
-from math import ceil
+from math import ceil, floor
 from pathlib import Path
 
 import albumentations as A
@@ -12,7 +12,7 @@ from torch import Tensor
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 
-from src.preprocessing.center_detection.split import load_center_annotations
+from src.preprocessing.center_detection.split import load_center_regions
 from src.utils.augmentations import build_albumentations
 
 from .center_voting_detector import _image_tensor
@@ -29,9 +29,11 @@ class CenterDataset(Dataset):
         *,
         augmentations: dict[str, dict] | None = None,
         ignored_points: list[np.ndarray] | None = None,
+        ignore_regions: list[np.ndarray] | None = None,
     ) -> None:
         self.samples = samples
         self.ignored_points = ignored_points
+        self.ignore_regions = ignore_regions
         self.imgsz = imgsz
         self.stride = stride
 
@@ -59,32 +61,43 @@ class CenterDataset(Dataset):
         )
         keypoints = np.concatenate((points, ignored))
         is_ignored = np.arange(len(keypoints)) >= len(points)
-        image, keypoints, is_ignored = self._augment(image, keypoints, is_ignored)
+        region_mask = None
+        if self.ignore_regions is not None and len(regions := self.ignore_regions[index]):
+            region_mask = np.zeros((image.height, image.width), dtype=np.uint8)
+            for x0, y0, x1, y1 in regions:
+                region_mask[floor(y0):ceil(y1), floor(x0):ceil(x1)] = 1
+        image, keypoints, is_ignored, region_mask = self._augment(
+            image, keypoints, is_ignored, region_mask
+        )
         inputs, keypoints = self._resize_sample(image, keypoints)
         input_height, input_width = inputs.shape[-2:]
         valid, positive, offsets = self._targets(
-            keypoints[~is_ignored], input_height, input_width, keypoints[is_ignored]
+            keypoints[~is_ignored], input_height, input_width, keypoints[is_ignored],
+            region_mask,
         )
         padding = (0, self.imgsz - input_width, 0, self.imgsz - input_height)
         return F.pad(inputs, padding), valid, positive, offsets
 
     def _augment(
-        self, image: Image.Image, points: np.ndarray, is_ignored: np.ndarray
-    ) -> tuple[Image.Image, np.ndarray, np.ndarray]:
+        self, image: Image.Image, points: np.ndarray, is_ignored: np.ndarray,
+        region_mask: np.ndarray | None,
+    ) -> tuple[Image.Image, np.ndarray, np.ndarray, np.ndarray | None]:
         if self.augmentation is None:
-            return image, points, is_ignored
+            return image, points, is_ignored, region_mask
 
         # Cada worker inicia su propia secuencia y la conserva entre muestras.
         seed = torch.initial_seed()
         if self.augmentation.seed != seed:
             self.augmentation.set_random_seed(seed)
         augmented = self.augmentation(
-            image=np.asarray(image), keypoints=points, is_ignored=is_ignored.tolist()
+            image=np.asarray(image), keypoints=points, is_ignored=is_ignored.tolist(),
+            **({"mask": region_mask} if region_mask is not None else {}),
         )
         return (
             Image.fromarray(augmented["image"]),
             augmented["keypoints"],
             np.asarray(augmented["is_ignored"], dtype=bool),
+            augmented.get("mask"),
         )
 
     def _resize_sample(
@@ -98,13 +111,26 @@ class CenterDataset(Dataset):
         return inputs, points * scale_xy
 
     def _targets(
-        self, points: np.ndarray, height: int, width: int, ignored: np.ndarray
+        self, points: np.ndarray, height: int, width: int, ignored: np.ndarray,
+        region_mask: np.ndarray | None = None,
     ) -> tuple[Tensor, Tensor, Tensor]:
         grid = self.imgsz // self.stride
         valid_height = ceil(height / self.stride)
         valid_width = ceil(width / self.stride)
         valid = np.zeros((grid, grid), dtype=bool)
         valid[:valid_height, :valid_width] = True
+
+        if region_mask is not None:
+            if region_mask.shape != (height, width):
+                region_mask = np.asarray(
+                    Image.fromarray(region_mask).resize((width, height), Image.Resampling.NEAREST)
+                )
+            rows = np.arange(0, height, self.stride)
+            cols = np.arange(0, width, self.stride)
+            masked_cells = np.logical_or.reduceat(
+                np.logical_or.reduceat(region_mask != 0, rows, axis=0), cols, axis=1
+            )
+            valid[:valid_height, :valid_width] &= ~masked_cells
 
         for x, y in ignored / self.stride:
             valid[
@@ -199,39 +225,41 @@ class CenterDataModule:
         ):
             raise ValueError("synthetic_fraction debe estar entre 0 y 1")
 
-        train_samples = load_center_annotations(data, "train")
+        train_samples = load_center_regions(data, "train")
         if synthetic_data:
             train_samples.extend(
-                (path, points, ignored, tower_id, "synthetic")
-                for path, points, ignored, tower_id, _ in load_center_annotations(
+                row._replace(source="synthetic")
+                for row in load_center_regions(
                     synthetic_data, "train"
                 )
             )
 
         self.train_sampler = _build_train_sampler(
             [
-                (path, points, tower, source)
-                for path, points, _, tower, source in train_samples
+                (row.path, row.points, row.tower_id, row.source)
+                for row in train_samples
             ],
             balance_towers=balance_towers,
             synthetic_fraction=synthetic_fraction,
             match_real_epoch_size=match_real_epoch_size,
         )
         self.train_dataset = CenterDataset(
-            [(path, points) for path, points, _, _, _ in train_samples],
+            [(row.path, row.points) for row in train_samples],
             imgsz,
             stride,
             augmentations=augmentations,
-            ignored_points=[ignored for _, _, ignored, _, _ in train_samples],
+            ignored_points=[row.ignored for row in train_samples],
+            ignore_regions=[row.ignore_regions for row in train_samples],
         )
         self.val_dataset = None
         if validation:
-            val_samples = load_center_annotations(data, "val")
+            val_samples = load_center_regions(data, "val")
             self.val_dataset = CenterDataset(
-                [(path, points) for path, points, _, _, _ in val_samples],
+                [(row.path, row.points) for row in val_samples],
                 imgsz,
                 stride,
-                ignored_points=[ignored for _, _, ignored, _, _ in val_samples],
+                ignored_points=[row.ignored for row in val_samples],
+                ignore_regions=[row.ignore_regions for row in val_samples],
             )
         self.batch_size = batch_size
         self.workers = workers

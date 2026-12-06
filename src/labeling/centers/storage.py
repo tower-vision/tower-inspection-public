@@ -18,7 +18,14 @@ else:
 
 REVIEWERS = ("Cata", "Patru", "Mathi")
 STATUSES = {"pending", "needs_review", "reviewed"}
-REVIEW_FIELDS = ("status", "reviewer", "note", "rechecked", "rechecked_rounds")
+REVIEW_FIELDS = (
+    "status",
+    "reviewer",
+    "note",
+    "rechecked",
+    "rechecked_rounds",
+    "ai_annotations",
+)
 
 
 def atomic_write(path, body):

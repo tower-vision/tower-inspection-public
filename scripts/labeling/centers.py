@@ -6,6 +6,7 @@ Uso, desde la raíz del repositorio:
 """
 
 import argparse
+import base64
 import json
 import math
 import sys
@@ -25,13 +26,16 @@ ROOT = Path(__file__).resolve().parents[2]
 INDEX = ROOT / "src/labeling/centers/index.html"
 DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 DEFAULT_STATE = ROOT / "artifacts/centers"
-DEFAULT_COMPARISON = DEFAULT_STATE / "Etiquetas-IA-train-revision.jsonl"
+DEFAULT_COMPARISONS = (
+    DEFAULT_STATE / "Etiquetas-IA-train-revision.jsonl",
+    DEFAULT_STATE / "Etiquetas-IA-val-revision.jsonl",
+)
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from config.dataset import EXCLUDED_TOWERS
-from src.labeling.centers import storage
+from src.labeling.centers import storage, synthetic
 from src.utils.config import center_voting_checkpoint
 
 REVIEWERS = storage.REVIEWERS
@@ -82,7 +86,7 @@ def check_points(points, width, height):
 
 
 def load_comparison(path, inventory):
-    """Asocia las propuestas con los originales, sin incorporarlas a las etiquetas."""
+    """Valida las propuestas y las asocia con las fotos del inventario."""
     by_image = {image_key(row): row for row in inventory}
     comparison = {}
     for row in storage.read_label_rows(path):
@@ -126,13 +130,13 @@ class CenterStore(storage.Store):
         *,
         review_round=None,
         reference_metadata=None,
-        comparison_path=None,
+        comparison_paths=(),
     ):
         if sum(p is not None for p in (batches, review_round, reference_metadata)) > 1:
             raise ValueError("Elegí un reparto, una ronda de repaso o el reetiquetado.")
         self.reference_metadata = reference_metadata
         self.references = {}
-        self.comparison_path = comparison_path
+        self.comparison_paths = comparison_paths
         self.comparison = {}
         self.fixed_reviewer = (
             RELABEL_REVIEWER if reference_metadata is not None else None
@@ -187,8 +191,13 @@ class CenterStore(storage.Store):
         """Prepara el manifiesto editable a partir de un inventario de solo lectura."""
         source_rows = storage.read_label_rows(self.reference_metadata)
         self.references = centers_by_image(source_rows)
-        if self.comparison_path is not None:
-            self.comparison = load_comparison(self.comparison_path, source_rows)
+        self.comparison = {}
+        for path in self.comparison_paths:
+            proposals = load_comparison(path, source_rows)
+            if repeated := self.comparison.keys() & proposals.keys():
+                _, name = min(repeated)
+                raise ValueError(f"Foto repetida en los JSONL de comparación: {name}")
+            self.comparison.update(proposals)
         with storage.file_lock(self.lock_path):
             self.recover_transaction()
             if self.metadata.exists():
@@ -200,6 +209,8 @@ class CenterStore(storage.Store):
                     )
                     is True
                 ):
+                    if self.import_comparison(rows):
+                        self.write_records(rows, references_only=True)
                     return rows
                 self.migrate_relabel(rows)
             else:
@@ -219,8 +230,43 @@ class CenterStore(storage.Store):
                     }
                     for row in source_rows
                 ]
+            self.import_comparison(rows)
             self.write_records(rows, references_only=True)
             return rows
+
+    def import_comparison(self, rows):
+        """Incorpora las propuestas una vez por foto sin revisión completa."""
+        pending = []
+        for row in rows:
+            proposals = self.comparison.get(image_key(row))
+            if (
+                row["status"] != "reviewed"
+                and "ai_annotations" not in row
+                and proposals
+                and (proposals["centers"] or proposals["regions"])
+            ):
+                pending.append((row, proposals))
+        if pending and self.metadata.exists():
+            self.backup(rows, stem=f"{self.metadata.stem}_before_ai_import")
+
+        for row, proposals in pending:
+            objects = row["objects"]
+            points = {
+                tuple(point) for point in objects["center"] + objects.get("ignore", [])
+            }
+            ai_centers = [
+                point for point in proposals["centers"] if tuple(point) not in points
+            ]
+            existing_regions = row.get("ignore_regions_xyxy", [])
+            ai_regions = []
+            for box in proposals["regions"]:
+                if box not in existing_regions and box not in ai_regions:
+                    ai_regions.append(box)
+            objects["center"].extend(ai_centers)
+            if ai_regions:
+                row["ignore_regions_xyxy"] = existing_regions + ai_regions
+            row["ai_annotations"] = {"centers": ai_centers, "regions": ai_regions}
+        return bool(pending)
 
     def migrate_relabel(self, rows):
         """Retira los centros heredados de la copia anterior y conserva las correcciones."""
@@ -256,6 +302,13 @@ class CenterStore(storage.Store):
     def entry(self, record):
         """Agrega el progreso de la ronda al registro del visor."""
         entry = super().entry(record)
+        if record["status"] == "reviewed":
+            entry["synthetic_batch"] = (
+                entry["assigned_reviewer"] or record.get("reviewer") or "Sin lote"
+            )
+            entry["synthetic_train"] = (
+                record["split"] == "train" and record["tower_id"] not in EXCLUDED_TOWERS
+            )
         if self.fixed_reviewer:
             entry["reference_centers"] = self.references.get(image_key(record), [])
             if (comparison := self.comparison.get(image_key(record))) is not None:
@@ -343,11 +396,37 @@ class CenterStore(storage.Store):
             updated["objects"] = {**original["objects"], "center": centers}
             if ignored or "ignore" in original["objects"]:
                 updated["objects"]["ignore"] = ignored
+            ai_centers = set()
+            if self.fixed_reviewer and "ai_annotations" in original:
+                provenance = payload.get("ai_annotations", original["ai_annotations"])
+                if not isinstance(provenance, dict) or not isinstance(
+                    provenance.get("centers"), list
+                ):
+                    raise ValueError("Origen de las marcas de IA inválido.")
+                check_points(provenance["centers"], width, height)
+                check_regions(provenance.get("regions"), width, height)
+                ai_centers = set(map(tuple, provenance["centers"]))
+                updated["ai_annotations"] = {
+                    "centers": [
+                        point
+                        for point in centers + ignored
+                        if tuple(point) in ai_centers
+                    ],
+                    "regions": [
+                        box
+                        for box in updated.get("ignore_regions_xyxy", [])
+                        if box in provenance["regions"]
+                    ],
+                }
             updated.update(status=status, reviewer=reviewer)
             if status == "reviewed":
                 updated["center_source"] = "manual"
             elif self.fixed_reviewer:
-                updated["center_source"] = "manual" if centers else None
+                updated["center_source"] = (
+                    "manual"
+                    if any(tuple(point) not in ai_centers for point in centers)
+                    else None
+                )
             if self.round_id is not None:
                 completed = set(updated.get("rechecked_rounds", ()))
                 if rechecked and status == "reviewed":
@@ -376,6 +455,8 @@ def make_handler(store, weights=None):
     """Sirve el HTML de centros y calcula los mapas de calor a demanda."""
     heatmap_lock = Lock()
     renderer = None
+    synthetic_dir = store.metadata.parent / "synthetic_brush"
+    batch_dir = synthetic_dir / synthetic.BATCH_FOLDER
 
     @lru_cache(maxsize=64)
     def heatmap(image_path):
@@ -424,7 +505,28 @@ def make_handler(store, weights=None):
                     self.serve_heatmap(url.query)
                 elif url.path == "/api/records":
                     rows = store.read()
-                    self.respond(200, [store.entry(r) for r in rows])
+                    batch_keys = {synthetic.batch_key(row) for row in synthetic.batch_rows(batch_dir)}
+                    self.respond(200, [
+                        {**store.entry(r), "scratch_batch": image_key(r) in batch_keys}
+                        for r in rows
+                    ])
+                elif url.path in {"/api/synthetic/batch", "/api/synthetic/batch/image"}:
+                    query = parse_qs(url.query)
+                    original = self.synthetic_source(int(query["index"][0]))
+                    row = next((row for row in synthetic.batch_rows(batch_dir)
+                                if synthetic.batch_key(row) == image_key(original)), None)
+                    if row is None:
+                        raise ValueError("Esta imagen ya no tiene una variante en el lote.")
+                    version = storage.version(row)
+                    if url.path.endswith("/image"):
+                        if query.get("version", [None])[0] != version:
+                            raise ValueError("El lote cambió. Volvé a abrir la imagen.")
+                        self.respond(200, (batch_dir / row["file_name"]).read_bytes(), "image/png")
+                    else:
+                        self.respond(200, {"version": version, "marks": [
+                            {"width": stroke["width"], "intensity": stroke["intensity"], "centers": centers}
+                            for stroke, centers in zip(row["strokes"], row["stroke_centers"], strict=True)
+                        ]})
                 elif url.path == "/api/session":
                     self.respond(
                         200,
@@ -432,6 +534,16 @@ def make_handler(store, weights=None):
                             "reviewer": store.fixed_reviewer,
                             "heatmap": not store.fixed_reviewer or weights is not None,
                             "comparison": bool(store.comparison),
+                            "brushes": [
+                                {"kind": key, "label": value["label"], "width": value["width"]}
+                                for key, value in synthetic.PRESETS.items()
+                            ],
+                            "brush_colors": [
+                                {"color": key, "label": label}
+                                for key, (label, _) in synthetic.BRUSH_COLORS.items()
+                            ],
+                            "max_strokes": synthetic.MAX_STROKES,
+                            "max_stroke_points": synthetic.MAX_POINTS,
                         },
                     )
                 elif url.path == "/api/image":
@@ -454,8 +566,7 @@ def make_handler(store, weights=None):
             """
             Atiende el guardado de anotaciones desde el visor local.
 
-            Acepta JSON en /api/save de un origen permitido. Envía 409 ante conflictos
-            de versión y 400 o 403 ante solicitudes inválidas.
+            Acepta JSON para guardar anotaciones y generar variantes sintéticas.
 
             Returns:
                 None: No devuelve ningún valor.
@@ -468,7 +579,8 @@ def make_handler(store, weights=None):
                 self.respond(403, {"error": "Origen no permitido"})
                 return
             if (
-                self.path != "/api/save"
+                self.path not in {"/api/save", "/api/synthetic/preview", "/api/synthetic/save",
+                                  "/api/synthetic/batch/remove"}
                 or self.headers.get("Content-Type") != "application/json"
             ):
                 self.respond(400, {"error": "Solicitud inválida"})
@@ -478,11 +590,51 @@ def make_handler(store, weights=None):
                 if not 0 < length <= 5_000_000:
                     raise ValueError("Solicitud demasiado grande o vacía.")
                 payload = json.loads(self.rfile.read(length))
-                self.respond(200, store.save(payload))
+                result = store.save(payload) if self.path == "/api/save" else self.synthetic(payload)
+                self.respond(200, result)
             except storage.ConflictError as error:
                 self.respond(409, {"error": str(error)})
             except (ValueError, KeyError, TypeError, AttributeError, OSError) as error:
                 self.respond(400, {"error": str(error)})
+
+        def synthetic_source(self, index):
+            rows = store.read()
+            if type(index) is not int or not 0 <= index < len(rows):
+                raise ValueError("Imagen inválida.")
+            return rows[index]
+
+        def synthetic(self, payload):
+            original = self.synthetic_source(payload["index"])
+            if payload.get("version") != storage.version(original):
+                raise storage.ConflictError(
+                    "Se actualizaron las anotaciones de la foto base. Recargá el visor."
+                )
+            if original["status"] != "reviewed":
+                raise ValueError("Elegí una imagen revisada para crear una variante.")
+            image_path = store.image_path(original)
+            if self.path == "/api/synthetic/batch/remove":
+                return {"remaining": synthetic.remove_batch_stroke(
+                    batch_dir, image_path, original, payload["batch_version"], payload["stroke_index"],
+                )}
+            if self.path == "/api/synthetic/save":
+                result = synthetic.save_variant(synthetic_dir, image_path, original, payload["strokes"])
+                if synthetic_dir.is_relative_to(ROOT):
+                    result["manifest"] = Path(result["manifest"]).relative_to(ROOT).as_posix()
+                return result
+
+            size = original["width"], original["height"]
+            stroke = synthetic.validate_stroke(payload["stroke"], size)
+            with Image.open(image_path) as photo:
+                if photo.size != size:
+                    raise ValueError("Las dimensiones no coinciden con el manifiesto.")
+                patch, offset, centers = synthetic.render_stroke(photo.convert("RGB"), stroke)
+            buffer = BytesIO()
+            patch.save(buffer, "PNG", compress_level=1)
+            return {
+                "png": base64.b64encode(buffer.getvalue()).decode("ascii"),
+                "box": [*offset, *patch.size],
+                "centers": centers,
+            }
 
         def serve_heatmap(self, query):
             try:
@@ -552,7 +704,8 @@ def main():
     parser.add_argument(
         "--comparison",
         type=Path,
-        help="JSONL de propuestas y zonas dudosas para el reetiquetado de Mathi.",
+        action="append",
+        help="JSONL de propuestas y zonas dudosas. Se puede repetir para cargar varios.",
     )
     parser.add_argument(
         "--weights",
@@ -564,8 +717,8 @@ def main():
     metadata = args.metadata
     state_dir = args.state_dir
     review_round = args.round
-    comparison_path = args.comparison
-    if comparison_path is not None and args.relabel_mathi is None:
+    comparison_paths = args.comparison or ()
+    if comparison_paths and args.relabel_mathi is None:
         parser.error("--comparison requiere --relabel-mathi.")
     if args.relabel_mathi is not None:
         if state_dir is not None:
@@ -573,11 +726,12 @@ def main():
         state_dir = args.relabel_mathi.resolve()
         metadata = state_dir / metadata.name
         if (
-            comparison_path is None
+            not comparison_paths
             and args.metadata.resolve() == DEFAULT_METADATA.resolve()
-            and DEFAULT_COMPARISON.is_file()
         ):
-            comparison_path = DEFAULT_COMPARISON
+            comparison_paths = tuple(
+                path for path in DEFAULT_COMPARISONS if path.is_file()
+            )
     elif (
         review_round is None
         and args.batches is None
@@ -598,7 +752,7 @@ def main():
             reference_metadata=args.metadata
             if args.relabel_mathi is not None
             else None,
-            comparison_path=comparison_path,
+            comparison_paths=comparison_paths,
         )
     except (KeyError, TypeError, ValueError, OSError) as error:
         parser.error(str(error))
