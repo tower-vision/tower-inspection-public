@@ -254,20 +254,27 @@ def plot_segmentation_predictions(
     *,
     towers=None,
 ):
-    """Galería reproducible con contornos y confianza por máscara e imagen."""
+    """Galería reproducible con contornos y confianza por máscara e imagen.
+
+    images_dir puede ser una carpeta o una lista de rutas de imágenes.
+    """
     if n < 1:
         raise ValueError("n debe ser al menos 1.")
     extensions = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".bmp", ".webp"}
     if towers is not None:
         towers = set(towers)
     prefixes = tuple(f"{tower}_" for tower in (towers or ()))
-    images = sorted(
-        p
-        for p in Path(images_dir).rglob("*")
-        if p.is_file()
-        and p.suffix.lower() in extensions
-        and (towers is None or p.name.startswith(prefixes) or p.parent.name in towers)
-    )
+    if isinstance(images_dir, (list, tuple)):
+        images = sorted(Path(p) for p in images_dir)
+        images_dir = "la lista"
+    else:
+        images = sorted(
+            p
+            for p in Path(images_dir).rglob("*")
+            if p.is_file()
+            and p.suffix.lower() in extensions
+            and (towers is None or p.name.startswith(prefixes) or p.parent.name in towers)
+        )
     if len(images) < n:
         raise ValueError(
             f"Se necesitan {n} imágenes en {images_dir}; hay {len(images)}."
