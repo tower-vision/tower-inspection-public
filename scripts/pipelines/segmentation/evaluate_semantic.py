@@ -10,9 +10,9 @@ de píxeles. Para cada umbral de confianza calcula dos modos:
 
 Desde la raíz, con las máscaras descargadas (download_dataset.py --segmentation):
     .venv/bin/python scripts/pipelines/segmentation/evaluate_semantic.py \
-      --weights viejo=weights/segmentation/yolo26m_seg_1056_seed42/best.pt \
-                nuevo=artifacts/segmentation/yolo26m_seg_1056_seed42/weights/best.pt \
-      --split val --device 0
+      --weights yolo26l=weights/segmentation/yolo26l_seg_1056_seed42/best.pt \
+                yolo26m=weights/segmentation/yolo26m_seg_1056_seed42/best.pt \
+      --split val --conf 0.1 0.15 0.25 --device 0
 
 Guarda en --output un CSV por imagen (per_image.csv) y el resumen (summary.csv).
 """
