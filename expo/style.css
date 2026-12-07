@@ -271,3 +271,11 @@ progress::-moz-progress-bar { background: var(--accent); }
 .divider { stroke: #fff; stroke-width: 3; filter: drop-shadow(0 0 4px rgb(0 0 0 / .6)); }
 .shade { fill: rgb(11 15 18 / .62); }
 [hidden] { display: none !important; }
+
+/* Avance: automático o manual (lo comparten el recorrido y la inferencia). */
+.mode-switch { display: flex; flex-wrap: wrap; align-items: center; gap: 1rem 1.6rem; }
+.mode-label { font: 600 1.35rem var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mode-options { display: inline-flex; padding: .4rem; gap: .4rem; border: 1px solid var(--line); border-radius: 1rem; background: var(--surface); }
+.mode-options button { min-height: 44px; padding: .7rem 1.6rem; border-radius: .7rem; font-size: 1.6rem; font-weight: 600; color: var(--muted); }
+.mode-options button[aria-pressed="true"] { color: var(--accent-ink); background: var(--accent); }
+.mode-options button:not([aria-pressed="true"]):hover { color: var(--text); }

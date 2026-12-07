@@ -294,6 +294,13 @@ const STEPS = [
               <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
               <button class="cta ghost" id="pipeline">Realizar inferencia ${ARROW}</button>
             </div>
+            <div class="mode-switch" id="mode-switch" role="group" aria-label="Cómo avanzan el recorrido y la inferencia">
+              <span class="mode-label">Avance del recorrido y la inferencia</span>
+              <div class="mode-options">
+                <button type="button" data-mode="auto">Automático</button>
+                <button type="button" data-mode="manual">Manual, con flechas</button>
+              </div>
+            </div>
           </div>
           <figure class="tower-orbit">
             <canvas id="turn" role="img" aria-label="Reconstrucción giratoria de T02 con las posiciones de las cámaras a su alrededor"></canvas>
@@ -311,6 +318,8 @@ const STEPS = [
           </dl>
         </div>`;
       $("#start").onclick = () => go(1);
+      cover.querySelectorAll("#mode-switch [data-mode]").forEach((b) => { b.onclick = () => setTourMode(b.dataset.mode === "manual"); });
+      setTourMode(manualTour);
       $("#pipeline").onclick = () => {
         const p = document.documentElement.dataset.palette;
         location.href = "pipeline.html" + (p && p !== "original" ? `?paleta=${encodeURIComponent(p)}` : "");
@@ -574,6 +583,24 @@ const STEPS = [
 let current = -1;
 let idleTimer = null, autoTimer = null;
 
+/* Avance del recorrido: manual (flechas y botones) o automático (cada paso pasa solo al
+   siguiente después de TOUR_MS; las flechas siguen funcionando). Es la única opción de avance:
+   se guarda en el navegador y la página de inferencia la lee al abrirse. */
+const TOUR_MS = 12000;
+let manualTour = localStorage.getItem("tv-avance") === "manual", tourTimer = null;
+function setTourMode(manual) {
+  manualTour = manual;
+  localStorage.setItem("tv-avance", manual ? "manual" : "auto");
+  document.querySelectorAll("#mode-switch [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.mode === "manual") === manual)));
+  scheduleTour();
+}
+function scheduleTour() {
+  clearTimeout(tourTimer);
+  tourTimer = null;
+  // el avance cuenta como actividad (así el modo vidriera no corta el recorrido a la mitad)
+  if (!manualTour && !autoTimer && current > 0 && current < STEPS.length - 1) tourTimer = setTimeout(() => { poke(); go(current + 1); }, TOUR_MS);
+}
+
 function setStats(items) {
   statsEl.innerHTML = items.map(([t, v, cls, small]) =>
     `<div class="${cls || ""}"><dd class="${small ? "small" : ""}">${v}</dd><dt>${t}</dt></div>`).join("");
@@ -602,6 +629,7 @@ async function go(i) {
   if (i === current) return;
   const first = current < 0, dir = first ? 1 : Math.sign(i - current);
   current = i;
+  scheduleTour();
   const token = ++goToken;
   [...stepsNav.children].forEach((b, k) => { b.setAttribute("aria-current", k + 1 === i ? "step" : "false"); b.classList.toggle("on", k + 1 === i); b.classList.toggle("done", k + 1 < i); });
 

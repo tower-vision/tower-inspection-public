@@ -1240,23 +1240,58 @@ function markChapter(c) {
   if (CHAPTERS[c]) $("#film-kicker").textContent = `Etapa ${now + 1} · ${STAGES[now]}`;
 }
 
+/* Avance: automático (cada capítulo sigue solo al terminar) o manual (al terminar, espera
+   la flecha "Siguiente"; las flechas también saltan de capítulo en cualquier momento). */
+let manual = localStorage.getItem("tv-avance") === "manual";   // se elige en la portada del recorrido
+let playing = { at: -1, detail: null }, nextWaiter = null;
+const visible = (c, detailStage) => !((CHAPTERS[c].detail && CHAPTERS[c].stage !== detailStage) || (CHAPTERS[c].fast && CHAPTERS[c].stage === detailStage));
+const neighbor = (c, dir, detailStage) => { for (let k = c + dir; k >= 0 && k < CHAPTERS.length; k += dir) if (visible(k, detailStage)) return k; return -1; };
+
+function setManual(on) {
+  manual = on;
+  $("#film-prev").hidden = $("#film-next").hidden = !on;
+  updateArrows();
+}
+function updateArrows(ready = false) {
+  const { at, detail } = playing;
+  $("#film-prev").disabled = at < 0 || neighbor(at, -1, detail) < 0;
+  $("#film-next").disabled = at < 0 || neighbor(at, 1, detail) < 0;
+  $("#film-next").classList.toggle("ready", ready && !$("#film-next").disabled);
+}
+/* En modo manual, al terminar un capítulo se espera la flecha (o un salto de capítulo). */
+function waitNext(t) {
+  updateArrows(true);
+  return new Promise((res) => { nextWaiter = res; }).then(() => { nextWaiter = null; updateArrows(); alive(t); });
+}
+function stepChapter(dir) {
+  const { at, detail } = playing;
+  if (at < 0) return;
+  if (dir > 0 && nextWaiter) return nextWaiter();                 // ya terminó: sigue sin cortar (respeta "keep")
+  const k = neighbor(at, dir, detail);
+  if (k >= 0) { setPaused(false); play(k, detail); }
+}
+
 /* detailStage: la etapa que se está viendo en detalle (sus capítulos "detail" corren en
    vez de su escena rápida); las demás etapas corren en su versión rápida. */
 async function play(from, detailStage = null) {
   const t = ++token;
+  if (nextWaiter) { const w = nextWaiter; nextWaiter = null; w(); }   // libera la espera del capítulo anterior
   for (let c = from; c < CHAPTERS.length; c++) {
-    const ch = CHAPTERS[c];
-    if ((ch.detail && ch.stage !== detailStage) || (ch.fast && ch.stage === detailStage)) continue;
+    if (!visible(c, detailStage)) continue;
+    playing = { at: c, detail: detailStage };
     markChapter(c);
+    updateArrows();
     if (!(CHAPTERS[c].keep && c > from)) clearStage();     // "keep": sigue sobre lo que dejó el anterior
     try {
       await CHAPTERS[c].run(t, FOTOS[chosen]);
+      if (manual && neighbor(c, 1, detailStage) >= 0) await waitNext(t);
     } catch (e) {
       if (e === ABORT) return;
       throw e;
     }
   }
   markChapter(CHAPTERS.length);
+  updateArrows();
   $("#film-pause").textContent = "Repetir";
 }
 
@@ -1312,6 +1347,7 @@ function stopFilm() {
   if (!running) return;
   running = false;
   token++;
+  nextWaiter = null; playing = { at: -1, detail: null };
   setPaused(false);
   film.hidden = true;
   delete $("#app").dataset.film;
@@ -1319,6 +1355,9 @@ function stopFilm() {
 }
 
 $("#run").onclick = startFilm;
+$("#film-prev").onclick = () => stepChapter(-1);
+$("#film-next").onclick = () => stepChapter(1);
+setManual(manual);
 $("#film-exit").onclick = stopFilm;
 $("#film-pause").onclick = () => {
   if ($("#film-pause").textContent === "Repetir") { setPaused(false); play(0); $("#film-pause").textContent = "Pausa"; }
@@ -1339,6 +1378,11 @@ $("#fichero").addEventListener("wheel", (e) => {
 }, { passive: false });
 
 document.addEventListener("keydown", (e) => {
+  if (running) {                                                   // en la película, las flechas pasan de capítulo (modo manual)
+    if (manual && ["ArrowRight", "PageDown"].includes(e.key)) { e.preventDefault(); stepChapter(1); }
+    if (manual && ["ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); stepChapter(-1); }
+    return;
+  }
   if (["ArrowDown", "ArrowRight", "PageDown"].includes(e.key)) { e.preventDefault(); go(active + 1); }
   if (["ArrowUp", "ArrowLeft", "PageUp"].includes(e.key)) { e.preventDefault(); go(active - 1); }
   if (e.key === "Enter" && document.activeElement === document.body) show(active);

@@ -218,3 +218,10 @@
 .film-lines .ax-x { fill: #e3572e; } .film-lines .ax-y { fill: #4f8f3a; } .film-lines .ax-z { fill: #2e80a6; } .film-lines .ax-O { fill: #1a2b27; }
 .film-lines .ray-tag { font: 700 18px var(--mono); paint-order: stroke; stroke: #fff; stroke-width: 5px; fill: #1a2b27; }
 .film-lines .ray-tag.grupo { fill: #1f8a68; }
+
+/* Flechas de la película en modo manual (el selector Automático / Manual está en style.css). */
+.film-arrow svg { width: 2.2rem; height: 2.2rem; }
+.film-arrow[disabled] { opacity: .35; pointer-events: none; }
+.film-arrow.ready { animation: arrow-ready 1.4s ease-in-out infinite; }
+@keyframes arrow-ready { 50% { box-shadow: 0 0 0 .6rem color-mix(in srgb, var(--accent) 28%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .film-arrow.ready { animation: none; } }
