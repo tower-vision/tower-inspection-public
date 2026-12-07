@@ -346,7 +346,12 @@ const STEPS = [
     title: "¿Qué es torre y qué es fondo?",
     lead: "Un modelo de segmentación pinta cada píxel de la torre del frente. Desde acá, el pasto, los camiones y las estructuras del fondo quedan afuera.",
     hint: "Arrastrá sobre la foto para comparar",
-    stats: () => [["De la foto es torre", pct(D.mascara.cobertura), "tower"], ["Se descarta", pct(1 - D.mascara.cobertura)]],
+    stats: () => {
+      // Porcentaje de recortes (ventanas) que tocan la torre: los demás no pasan al detector.
+      const v = D.recortes.ventanas, n = v.filter((w) => w[4]).length, k = n / v.length;
+      const de = (m) => `<small style="font-size:.5em;color:var(--muted)"> ${m} de ${v.length}</small>`;
+      return [["Recortes con torre", pct(k) + de(n), "tower"], ["Se descartan", pct(1 - k) + de(v.length - n)]];
+    },
     render() {
       stage.dataset.view = "photo";
       const base = drawPhoto();
@@ -379,7 +384,7 @@ const STEPS = [
         if (k < 1 && current === 2) requestAnimationFrame(anim);
       };
       requestAnimationFrame(anim);
-      controls.append(html("div", { class: "card row-card" }, '<span class="k">MODELO</span><span class="v">YOLO-seg · una máscara por foto</span>'));
+      controls.append(html("div", { class: "card row-card" }, `<span class="k">MODELO</span><span class="v">${D.mascara.modelo ?? "YOLO-seg"} · una máscara por foto</span>`));
     },
   },
   {

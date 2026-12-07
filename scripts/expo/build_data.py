@@ -26,8 +26,6 @@ if not __package__:
     sys.path.insert(0, str(ROOT))
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
-from src.cropping.structure import load_structure_mask  # noqa: E402
-from src.data.segmentation import default_masks_dir  # noqa: E402
 from src.fusion import geometry as fg  # noqa: E402
 from src.fusion.pipeline import load_scene  # noqa: E402
 
@@ -39,6 +37,74 @@ OUT = ROOT / "expo"
 DATA = OUT / "data"
 PHOTO_WIDTH = 2048          # ancho de la foto exportada (las coordenadas quedan en px originales)
 VOXEL = 0.03                # submuestreo de la nube para que el 3D sea fluido
+SEG_WEIGHTS = ROOT / "weights/segmentation/yolo26l_seg_1056_seed42/best.pt"
+SEG_IMGSZ = 1056            # resolución de entrenamiento del segmentador
+SEG_CONF = 0.10             # umbral con el que se evaluó YOLO26L en test
+
+
+def segment(path: Path) -> np.ndarray:
+    """Máscara de la torre del frente predicha por YOLO26L-seg: unión de sus instancias."""
+    from ultralytics import YOLO
+
+    r = YOLO(str(SEG_WEIGHTS)).predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF,
+                                       retina_masks=True, verbose=False)[0]
+    if r.masks is None:
+        raise RuntimeError(f"YOLO26L no segmentó torre en {path.name}.")
+    return r.masks.data.cpu().numpy().any(0)
+
+
+def export_mask(mask: np.ndarray, size: tuple[int, int]) -> None:
+    """PNG con la torre coloreada y el resto transparente, al tamaño de la foto exportada."""
+    rgba = np.zeros((*mask.shape, 4), np.uint8)
+    rgba[mask] = (63, 208, 224, 165)          # --tower
+    Image.fromarray(rgba).resize(size, Image.NEAREST).save(DATA / "mascara.png", optimize=True)
+
+
+def plan_windows(mask: np.ndarray, W: int, H: int):
+    """Grilla completa de ventanas, marcando las que tocan la torre (las que se analizan)."""
+    cropper = Cropper()
+    cfg = cropper.config
+    selected = {(w.x0, w.y0) for w in cropper.plan((H, W), mask.astype(np.uint8)).windows}
+    windows = [[w.x0, w.y0, w.width, w.height, (w.x0, w.y0) in selected]
+               for w in grid_windows(W, H, cfg.window, cfg.stride)]
+    return cfg, windows
+
+
+def segmentation_info(mask: np.ndarray, windows: list) -> dict:
+    kept = sum(w[4] for w in windows)
+    return dict(src="data/mascara.png", modelo="YOLO26L-seg", cobertura=round(float(mask.mean()), 3),
+                ventanas=len(windows), con_torre=kept)
+
+
+def update_segmentation(photo: str) -> None:
+    """Rehace solo la segmentación (máscara, ventanas y porcentajes) sobre un data.js existente."""
+    path = DATA / "data.js"
+    data = json.loads(path.read_text(encoding="utf-8").removeprefix("window.DATA = ").rstrip().rstrip(";"))
+    if data["foto"]["nombre"] != photo:
+        raise ValueError(f"data.js es de {data['foto']['nombre']}, no de {photo}.")
+    src = RAW / "detection" / photo
+    if not src.is_file():
+        src = next(RAW.rglob(photo))
+    W, H = data["foto"]["w"], data["foto"]["h"]
+    mask = segment(src)
+    with Image.open(DATA / "foto.jpg") as small:
+        export_mask(mask, small.size)
+    cfg, windows = plan_windows(mask, W, H)
+    ex = data["recortes"]["ejemplo"]
+    if not any(w[4] and (w[0], w[1]) == (ex["x0"], ex["y0"]) for w in windows):
+        c = np.array([p[:2] for p in data["deteccion"]["centros"]]).reshape(-1, 2)
+        best = max((w for w in windows if w[4]), key=lambda w: (
+            ((c[:, 0] >= w[0]) & (c[:, 0] < w[0] + w[2]) & (c[:, 1] >= w[1]) & (c[:, 1] < w[1] + w[3])).sum()))
+        x0, y0, ww, wh = best[:4]
+        with Image.open(src) as im:
+            im.convert("RGB").crop((x0, y0, x0 + ww, y0 + wh)).save(DATA / "recorte.jpg", quality=88)
+        ex = dict(src="data/recorte.jpg", x0=x0, y0=y0, w=ww, h=wh)
+    data["mascara"] = segmentation_info(mask, windows)
+    data["recortes"] = dict(ventana=cfg.window, paso=cfg.stride, ventanas=windows, ejemplo=ex)
+    path.write_text("window.DATA = " + json.dumps(data, separators=(",", ":")) + ";\n", encoding="utf-8")
+    kept = data["mascara"]["con_torre"]
+    print(f"Listo: {photo} | torre en {mask.mean():.1%} de los píxeles | "
+          f"{kept} de {len(windows)} ventanas con torre ({kept / len(windows):.0%})")
 
 
 def exif_facts(path: Path) -> dict:
@@ -120,10 +186,7 @@ def main(photo: str) -> None:
     hits = pd.read_csv(FUSION / "hits.csv")
     dam = pd.read_csv(FUSION / "danos_3d.csv")
     confidence = json.loads((FUSION / "summary.json").read_text(encoding="utf-8"))["confidence"]
-    mask = load_structure_mask(src, default_masks_dir(RAW.parent), "T02")
-    if mask is None:
-        raise FileNotFoundError(f"Falta la máscara de {photo}. Descargá el bundle de segmentación.")
-    mask = mask > 0
+    mask = segment(src)
 
     for sub in ("data", "vendor"):
         (OUT / sub).mkdir(exist_ok=True)
@@ -137,16 +200,10 @@ def main(photo: str) -> None:
         full = np.asarray(im.convert("RGB"))
 
     # 2. Segmentación: PNG con la torre coloreada y el resto transparente
-    rgba = np.zeros((*mask.shape, 4), np.uint8)
-    rgba[mask] = (63, 208, 224, 165)          # --tower
-    Image.fromarray(rgba).resize(small.size, Image.NEAREST).save(DATA / "mascara.png", optimize=True)
+    export_mask(mask, small.size)
 
     # 3. Recortes: grilla completa y ventanas que tocan la torre
-    cropper = Cropper()
-    cfg = cropper.config
-    selected = {(w.x0, w.y0) for w in cropper.plan((H, W), mask.astype(np.uint8)).windows}
-    windows = [[w.x0, w.y0, w.width, w.height, (w.x0, w.y0) in selected]
-               for w in grid_windows(W, H, cfg.window, cfg.stride)]
+    cfg, windows = plan_windows(mask, W, H)
 
     # 4. Detección: centros producidos por la corrida de fusión y anotación manual
     ann = pd.read_json(CENTERS, lines=True)
@@ -177,7 +234,7 @@ def main(photo: str) -> None:
     r3 = lambda a: np.round(np.asarray(a, float), 3).tolist()  # noqa: E731
     data = dict(
         foto=dict(nombre=photo, src="data/foto.jpg", w=W, h=H, **facts),
-        mascara=dict(src="data/mascara.png", cobertura=round(float(mask.mean()), 3)),
+        mascara=segmentation_info(mask, windows),
         recortes=dict(ventana=cfg.window, paso=cfg.stride, ventanas=windows,
                       ejemplo=dict(src="data/recorte.jpg", x0=x0, y0=y0, w=ww, h=wh)),
         deteccion=dict(umbral=confidence, umbral_minimo=confidence, centros=[[round(x, 1), round(y, 1), round(c, 3)]
@@ -206,4 +263,7 @@ def main(photo: str) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--photo", default="DJI_20261008114039_0228_D.JPG")
-    main(ap.parse_args().photo)
+    ap.add_argument("--solo-segmentacion", action="store_true",
+                    help="rehace solo la máscara y las ventanas sobre el data.js existente")
+    args = ap.parse_args()
+    (update_segmentation if args.solo_segmentacion else main)(args.photo)
