@@ -246,6 +246,7 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
             match_radius=config["val_match_radius"],
             merge_radius=config["val_merge_radius"],
             imgsz=config["imgsz"],
+            ignore_regions=data.val_dataset.ignore_regions,
         )
 
     device = torch.device(f"cuda:{device}" if str(device).isdigit() else device)

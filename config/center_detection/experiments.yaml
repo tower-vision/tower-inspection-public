@@ -18,7 +18,7 @@ experiments:
       Affine:
         rotate: [-5, 5]
         translate_percent: [-0.03, 0.03]
-        scale: [0.7, 1.3]
+        scale: [1., 1.3]
         keep_ratio: true
         fill: [114, 114, 114]
         p: 0.5
@@ -28,10 +28,6 @@ experiments:
         saturation: 0.10
         hue: 0.02
         p: 0.5
-      GaussianBlur:
-        blur_limit: [3, 5]
-        sigma_limit: [0.3, 1.2]
-        p: 0.2
 
   - name: 03_resnet18_focal_gamma_0
     model_name: center-voting

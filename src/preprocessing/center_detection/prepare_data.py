@@ -19,7 +19,7 @@ from src.data.segmentation import default_masks_dir
 from src.utils.config import load_config
 from src.utils.images import read_image, write_image
 
-from .split import load_center_samples
+from .split import load_center_regions
 
 
 def _windows(cropper, shape, points, mask, add_cover_windows):
@@ -86,8 +86,8 @@ def prepare_data(
     selected_splits = ("train", "val", "test") if validation else ("train", "test")
     splits = {
         split: [
-            (path, points, tower_id, "real")
-            for path, points, tower_id in load_center_samples(
+            row._replace(source="real")
+            for row in load_center_regions(
                 metadata_path, split, images_dir=images_dir, required=split != "test"
             )
         ]
@@ -95,10 +95,10 @@ def prepare_data(
     }
     if synthetic_data is not None:
         splits["train"].extend(
-            (path, points, tower_id, "synthetic")
-            for path, points, tower_id in load_center_samples(synthetic_data, "train")
+            row._replace(source="synthetic")
+            for row in load_center_regions(synthetic_data, "train")
         )
-    paths = [path for samples in splits.values() for path, _, _, _ in samples]
+    paths = [row.path for samples in splits.values() for row in samples]
     if len(set(paths)) != len(paths):
         raise ValueError("El dataset contiene imágenes fuente repetidas")
 
@@ -111,7 +111,7 @@ def prepare_data(
             for split, samples in splits.items():
                 (staging / "images" / split).mkdir(parents=True)
                 count = 0
-                for path, points, tower_id, source in tqdm(
+                for path, points, ignored, tower_id, source, regions in tqdm(
                     samples, desc=f"Recortes {split}", unit="foto"
                 ):
                     image = read_image(path)
@@ -147,6 +147,11 @@ def prepare_data(
                         )
 
                     for window, local in candidates:
+                        local_ignored = ignored - (window.x0, window.y0)
+                        inside = (
+                            (local_ignored >= 0)
+                            & (local_ignored < (window.width, window.height))
+                        ).all(axis=1)
                         crop = cropper.extract(image, window)
                         relative = (
                             Path("images")
@@ -168,6 +173,17 @@ def prepare_data(
                             "valid_height": window.height,
                             "objects": {"center": local.tolist()},
                         }
+                        if inside.any():
+                            row["objects"]["ignore"] = local_ignored[inside].tolist()
+                        if len(regions):
+                            local_regions = np.clip(
+                                regions - (window.x0, window.y0, window.x0, window.y0),
+                                0,
+                                (window.width, window.height, window.width, window.height),
+                            )
+                            overlaps = (local_regions[:, 2:] > local_regions[:, :2]).all(axis=1)
+                            if overlaps.any():
+                                row["ignore_regions_xyxy"] = local_regions[overlaps].tolist()
                         stream.write(
                             json.dumps(row, allow_nan=False, separators=(",", ":"))
                             + "\n"

@@ -6,12 +6,18 @@ import mimetypes
 import os
 from pathlib import Path, PurePosixPath
 import shutil
+import sys
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
+if __package__ in (None, ''):
+    sys.path.insert(0, str(ROOT))
+
+from config.dataset import REVIEW_EXCLUDED_TOWERS
+
 INDEX = ROOT / 'src/labeling/panoramic/index.html'
 EXTENSIONS = {'.jpg', '.jpeg', '.png', '.webp', '.tif', '.tiff'}
 
@@ -62,7 +68,8 @@ class Store:
         """
         p = PurePosixPath(key)
         if (len(p.parts) != 3 or p.parts[1] != 'panoramic' or p.parts[0] in ('.', '..')
-                or not p.parts[0].startswith('T') or p.suffix.lower() not in EXTENSIONS
+                or not p.parts[0].startswith('T') or p.parts[0] in REVIEW_EXCLUDED_TOWERS
+                or p.suffix.lower() not in EXTENSIONS
                 or any(part in ('.', '..') for part in p.parts) or p.is_absolute()):
             raise ValueError('Ruta de imagen inválida')
         paths = [self.images / p, self.images / p.parts[0] / 'detection' / p.name, self.archive / p]
@@ -134,7 +141,8 @@ class Store:
                     continue
                 for tower in sorted(base.iterdir()):
                     directory = tower / 'panoramic'
-                    if not tower.name.startswith('T') or not directory.is_dir():
+                    if (not tower.name.startswith('T') or tower.name in REVIEW_EXCLUDED_TOWERS
+                            or not directory.is_dir()):
                         continue
                     for path in directory.iterdir():
                         if path.is_file() and path.suffix.lower() in EXTENSIONS:
@@ -261,7 +269,7 @@ class Store:
                                 'archivos': paths, 'revisada': row['reviewed'],
                                 'conflicto_nombre_detection': conflict}
             for directory in sorted(self.images.glob('T*/detection')):
-                if not directory.is_dir():
+                if directory.parent.name in REVIEW_EXCLUDED_TOWERS or not directory.is_dir():
                     continue
                 for path in sorted(directory.iterdir()):
                     if not path.is_file() or path.suffix.lower() not in EXTENSIONS:

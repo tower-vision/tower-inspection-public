@@ -18,7 +18,14 @@ else:
 
 REVIEWERS = ("Cata", "Patru", "Mathi")
 STATUSES = {"pending", "needs_review", "reviewed"}
-REVIEW_FIELDS = ("status", "reviewer", "note", "rechecked", "rechecked_rounds")
+REVIEW_FIELDS = (
+    "status",
+    "reviewer",
+    "note",
+    "rechecked",
+    "rechecked_rounds",
+    "ai_annotations",
+)
 
 
 def atomic_write(path, body):
@@ -50,7 +57,7 @@ def atomic_write(path, body):
             os.unlink(temporary)
 
 
-def serialize_rows(rows):
+def serialize_rows(rows, *, references_only=False):
     """
     Separa las anotaciones del modelo del contexto de revisión del visor.
 
@@ -74,6 +81,8 @@ def serialize_rows(rows):
             for row in rows
         ],
     }
+    if references_only:
+        review["references_only"] = True
     return (
         "".join(
             json.dumps(row, ensure_ascii=False, allow_nan=False) + "\n"
@@ -81,6 +90,27 @@ def serialize_rows(rows):
         ),
         json.dumps(review, ensure_ascii=False, allow_nan=False, indent=2) + "\n",
     )
+
+
+def read_label_rows(metadata):
+    """Lee el manifiesto y valida las claves del inventario."""
+    rows = []
+    keys = set()
+    with metadata.open(encoding="utf-8") as stream:
+        for line_number, line in enumerate(stream, 1):
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            if not isinstance(row, dict) or not {"tower_id", "file_name"} <= row.keys():
+                raise ValueError(
+                    f"Registro inválido en {metadata}, línea {line_number}."
+                )
+            key = (row["tower_id"], row["file_name"])
+            if key in keys:
+                raise ValueError(f"Registro duplicado en {metadata}: {key[1]}.")
+            keys.add(key)
+            rows.append(row)
+    return rows
 
 
 @contextmanager
@@ -291,6 +321,23 @@ class Store:
             atomic_write(self.review_path, transaction["review"])
             self.transaction_path.unlink()
 
+    def write_records(self, rows, *, references_only=False):
+        """Guarda etiquetas y revisión en una transacción recuperable bajo bloqueo."""
+        labels, review = serialize_rows(rows, references_only=references_only)
+        atomic_write(
+            self.transaction_path,
+            json.dumps(
+                {
+                    "metadata_path": str(self.metadata),
+                    "labels": labels,
+                    "review": review,
+                },
+                ensure_ascii=False,
+                allow_nan=False,
+            ),
+        )
+        self.recover_transaction()
+
     def read_records(self):
         """
         Lee el inventario y combina sus registros con el archivo de revisión.
@@ -302,24 +349,7 @@ class Store:
             list[dict]: Registros en orden de lectura, con status=pending si no tenían
                 estado.
         """
-        with self.metadata.open(encoding="utf-8") as stream:
-            rows = []
-            for line_number, line in enumerate(stream, 1):
-                if not line.strip():
-                    continue
-                row = json.loads(line)
-                if (
-                    not isinstance(row, dict)
-                    or "tower_id" not in row
-                    or "file_name" not in row
-                ):
-                    raise ValueError(
-                        f"Registro inválido en {self.metadata}, línea {line_number}: se esperaba un objeto con tower_id y file_name."
-                    )
-                rows.append(row)
-        keys = [(r["tower_id"], r["file_name"]) for r in rows]
-        if len(set(keys)) != len(keys):
-            raise ValueError("El archivo tiene registros duplicados.")
+        rows = read_label_rows(self.metadata)
         if self.review_path.exists():
             review = json.loads(self.review_path.read_text(encoding="utf-8"))
             if review.get("version") != 1 or not isinstance(

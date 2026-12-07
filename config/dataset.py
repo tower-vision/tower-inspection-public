@@ -1,6 +1,7 @@
 """Configuración de la partición del dataset por torre."""
 
-EXCLUDED_TOWERS = frozenset({"T03", "T06"})  # T03 es la torre monoposte.
+REVIEW_EXCLUDED_TOWERS = frozenset({"T03"})
+EXCLUDED_TOWERS = REVIEW_EXCLUDED_TOWERS | {"T06"}
 
 SPLIT_TOWERS = {
     "train": ["T01", "T04"],

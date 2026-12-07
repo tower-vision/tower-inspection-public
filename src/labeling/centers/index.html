@@ -4,233 +4,1468 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Centros de despintura · Torres</title>
 <style>
-*{box-sizing:border-box}body{margin:0;background:#101820;color:#e4edf3;font:14px system-ui}header{padding:16px 22px;background:#182631;display:flex;gap:24px;align-items:center;border-bottom:1px solid #354957}h1{font-size:19px;margin:0}input,select,button,textarea{font:inherit;padding:8px;border:1px solid #4b6373;border-radius:5px;background:#223643;color:#fff}button{cursor:pointer}button:hover{background:#36596c}button:disabled{opacity:.4;cursor:default}button.primary{background:#1f6f54;border-color:#2f9a75}button.primary:hover{background:#2a8a68}main{display:grid;grid-template-columns:300px 1fr;height:calc(100vh - 76px)}aside{overflow:auto;padding:18px;border-right:1px solid #354957}label{display:block;margin:12px 0 5px}aside select,aside textarea{width:100%}textarea{min-height:65px}.row{display:flex;gap:8px;align-items:center}.row>*{min-width:0}.row button{flex:1}#workspace{min-width:0;min-height:0;display:flex;flex-direction:column}#toolbar{padding:12px;display:flex;gap:14px;align-items:center;flex-wrap:wrap}#viewport{min-height:0;overflow:auto;flex:1;background:#080d12;padding:16px}svg{display:block;background:#1c2b35;touch-action:none;user-select:none;cursor:crosshair}#message{margin-left:auto;max-width:500px;color:#a8d8bf}#filename{overflow-wrap:anywhere;margin:12px 0;font-size:12px;color:#a9bfce}#points{display:grid;gap:6px;margin-top:14px}.point{padding:8px 10px;border:1px solid #425965;border-radius:6px;display:flex;justify-content:space-between;align-items:center;cursor:pointer}.point.active{border-color:#fff;background:#253e4c}.point button{padding:2px 9px}.hint{color:#a8bdca;font-size:12px;line-height:1.6}#reviewer{width:180px}#progress{color:#adbfcc}#zoom{width:130px}.check{display:flex;gap:6px;align-items:center;margin:0}.check input{margin:0}@media(max-width:800px){main{grid-template-columns:240px 1fr}header{flex-wrap:wrap}}
-</style>
-<style>
+:root{color-scheme:dark;--surface:#17252f;--border:#354957;--muted:#aec3d0;--point:#ffd23f;--reference:#67def0;--proposal:#68e4a4;--region:#ffce72;--proposal-region:#b6a0ff}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{display:flex;flex-direction:column;min-height:100dvh;margin:0;background:#101820;color:#e4edf3;font:14px system-ui}
+header{display:flex;gap:12px 22px;align-items:center;flex-wrap:wrap;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border)}
+h1{font-size:17px;margin:0}
+h2{font-size:14px;margin:0}
+button,select,textarea{font:inherit;padding:7px 9px;border:1px solid #4b6373;border-radius:6px;background:#223643;color:#fff}
+button{cursor:pointer}
+button:hover:not(:disabled){background:#36596c}
+button:disabled{opacity:.48;cursor:default}
+button.primary{background:#1f6f54;border-color:#2f9a75;font-weight:650}
+button.primary:hover:not(:disabled){background:#2a8a68}
+button[aria-pressed="true"]{background:#194552;border-color:var(--reference)}
 #heatmapToggle[aria-pressed="true"]{background:#5d411e;border-color:#f2af58}
-#heatmapStatus{color:#ffce8f;font-size:12px}
+:focus-visible{outline:2px solid var(--reference);outline-offset:2px}
+kbd{font:12px system-ui;color:var(--muted);white-space:nowrap}
+button kbd{margin-left:3px}
+main{display:grid;grid-template-columns:minmax(240px,270px) minmax(0,1fr);flex:1;min-height:0}
+aside{overflow:auto;padding:14px;border-right:1px solid var(--border)}
+aside select,aside textarea{width:100%}
+aside textarea{min-height:65px;resize:vertical}
+body{height:100dvh}
+label{display:block;margin:9px 0 4px;color:var(--muted)}
+.row{display:flex;gap:8px;align-items:center}
+.row>*{min-width:0}
+.row button,.row>div{flex:1}
+.row label,#toolbar label{margin:0}
+.filters{align-items:end}
+.filters label{margin:9px 0 4px}
+.actions{display:grid;gap:7px}
+#position,#progress,#filename,.hint{color:var(--muted)}
+#position{margin:10px 0 0;font-size:12px}
+#filename{overflow-wrap:anywhere;margin:7px 0 13px;font-size:12px}
+details{margin:12px 0}
+summary{cursor:pointer;color:var(--muted)}
+#workspace{min-width:0;min-height:0;display:flex;flex-direction:column}
+#toolbar{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;padding:8px 12px}
+#zoom{width:85px;margin:0}
+#zoomText{min-width:4ch;font-variant-numeric:tabular-nums}
+#viewport{position:relative;flex:1;min-height:0;overflow:hidden;background:#080d12;touch-action:none;user-select:none}
+#viewport:focus-visible{outline-offset:-2px}
+#canvas{position:absolute;display:block;background:#1c2b35;cursor:crosshair}
+#viewport.pan-ready,#viewport.pan-ready #canvas{cursor:grab}
+#viewport.panning,#viewport.panning #canvas{cursor:grabbing}
+#annotations [data-point]{cursor:move}
+#regionsLayer [data-region]{cursor:pointer;pointer-events:all}
+#viewport.pan-ready :is([data-point],[data-region]),#viewport.panning :is([data-point],[data-region]){cursor:inherit}
+#deleteAnnotation{position:absolute;width:28px;height:28px;padding:0;border-color:#ab6259;background:#482725;color:#fff;font-size:21px;line-height:1;transform:translateX(-50%)}
+#deleteAnnotation:hover:not(:disabled){background:#7d3430}
+#feedback{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;padding:7px 12px;border-top:1px solid var(--border);font-size:12px}
+#message{color:#a8d8bf}
+#message.error{color:#ffb6a5}
+#heatmapStatus{color:#ffce8f}
+.hint{font-size:12px;line-height:1.5}
+#points{display:grid;gap:4px;margin-top:7px}
+.points-heading{color:var(--point)}
+.point{display:flex;gap:5px;align-items:center}
+.point button:first-child{flex:1;text-align:left}
+.point button[aria-pressed="true"]{border-color:var(--point);background:#3e3926}
+#comparisonPanel,#regionsPanel{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
+#comparisonInfo,#comparisonNote{color:var(--muted);margin:5px 0;font-size:12px}
+#regions{display:grid;gap:5px;margin-top:7px}
+#comparisonToggle{color:var(--proposal)}
+#comparisonRegionsToggle{color:var(--proposal-region)}
+#drawRegion{color:var(--region)}
+#viewport.drawing #annotations [data-point]{cursor:crosshair}
+#viewport.drawing #regionsLayer [data-region]{pointer-events:none}
+body.synthetic .review-only{display:none!important}
+body:not(.synthetic) .synthetic-only{display:none!important}
+body:not(.scratch-batch) .batch-only,body.scratch-batch #syntheticTools,body.scratch-batch #undo{display:none!important}
+body.synthetic #viewport :is([data-point],[data-region]){pointer-events:none}
+body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenters){visibility:hidden}
+#syntheticTools{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
+#syntheticTools input[type="range"]{width:100%;margin:3px 0 0;accent-color:var(--reference)}
+#syntheticTools output{color:#e4edf3;float:right;font-variant-numeric:tabular-nums}
+#syntheticSummary,#syntheticOutput{overflow-wrap:anywhere;margin:8px 0}
+#batchMarks{display:grid;gap:5px;margin-top:8px}
+#batchTools{margin-top:14px;padding-top:10px;border-top:1px solid var(--border)}
+@media(max-width:680px){
+  body{height:auto}
+  main{grid-template-columns:1fr}
+  #workspace{grid-row:1;height:63dvh}
+  aside{border-top:1px solid var(--border);border-right:0}
+}
 </style>
-<header><h1>Centros de despintura</h1><div class="row"><label for="reviewer" style="margin:0">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div><span id="progress"></span></header>
+<header>
+  <h1>Centros de despintura</h1>
+  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch" hidden>Lote de deterioros</option></select></div>
+  <div class="row review-only"><label for="reviewer">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div>
+  <span id="progress"></span>
+</header>
 <main>
-<aside>
-<div class="row"><button id="prev">← Anterior</button><button id="next">Siguiente →</button></div>
-<label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select>
-<label for="filter">Mostrar</label><select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option><option value="unchecked">Revisadas sin repasar</option></select>
-<label for="images">Imagen</label><select id="images"></select><div id="filename"></div>
-<p class="hint"><b>Clic</b> sobre un daño para marcar su centro. <b>Arrastrá</b> un punto para moverlo. <b>Supr</b> o <b>×</b> borra el punto seleccionado. Un defecto alargado puede llevar varios puntos a lo largo.</p>
-<label for="status">Estado</label><select id="status"><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
-<label for="note">Nota</label><textarea id="note" placeholder="Obligatoria si necesita revisión"></textarea>
-<button id="done" class="primary" style="width:100%;margin-top:10px" title="Marca la imagen como revisada, guarda y pasa a la siguiente pendiente (Enter)">✓ Revisada y siguiente</button>
-<button id="save" style="width:100%;margin-top:8px">Guardar ahora</button>
-<p class="hint">Se guarda solo, a los 0,7 s de cada cambio. Una imagen revisada sin puntos cuenta como negativa confirmada.</p>
-<div id="points"></div>
-</aside>
-<section id="workspace">
-<div id="toolbar">
-<button id="undo" disabled title="Deshacer (Ctrl+Z / ⌘Z)">↶ Deshacer</button>
-<button id="fit">Ajustar imagen</button><label for="zoom" style="margin:0">Zoom</label><input id="zoom" type="range" min="5" max="200" value="50"><span id="zoomText"></span>
-<button id="heatmapToggle" disabled aria-pressed="false" aria-keyshortcuts="H" title="Mostrar u ocultar la confianza del modelo">Mapa de calor (H)</button>
-<span id="heatmapStatus" role="status"></span><span id="message" role="status" aria-live="polite">Cargando…</span>
-</div>
-<div id="viewport"><svg id="canvas" xmlns="http://www.w3.org/2000/svg" aria-label="Imagen para marcar centros">
-<image id="photo" pointer-events="none"></image>
-<image id="heatmapLayer" pointer-events="none" preserveAspectRatio="none" style="display:none"></image>
-<g id="annotations"></g>
-</svg></div>
-</section>
+  <aside>
+    <div class="row"><button id="prev" disabled>← Anterior</button><button id="next" disabled>Siguiente →</button></div>
+    <div class="review-only">
+    <div class="row filters">
+      <div><label for="split">Split</label><select id="split"><option value="">Todos</option><option value="test">Test</option><option value="val">Val</option><option value="train">Train</option></select></div>
+      <div><label for="tower">Torre</label><select id="tower"><option value="">Todas</option></select></div>
+    </div>
+    <label for="filter">Mostrar</label>
+    <select id="filter"><option value="">Todos los estados</option><option value="pending">Pendientes</option><option value="needs_review">Con dudas</option><option value="reviewed">Revisadas</option><option value="unchecked">Revisadas sin repasar</option></select>
+    </div>
+    <div class="synthetic-only">
+      <label for="syntheticBatch">Lote de revisión</label>
+      <select id="syntheticBatch"><option value="">Todos los lotes</option></select>
+      <div class="row filters">
+        <div><label for="syntheticSplit">Split</label><select id="syntheticSplit"><option value="">Todos</option><option value="train">Train</option><option value="val">Val</option><option value="test">Test</option></select></div>
+        <div><label for="syntheticTower">Torre</label><select id="syntheticTower"><option value="">Todas</option></select></div>
+      </div>
+    </div>
+    <label for="images">Imagen</label><select id="images" disabled></select>
+    <p id="position"></p><p id="filename"></p>
+    <section id="batchTools" class="batch-only">
+      <h2 id="batchTitle">Deterioros del lote</h2>
+      <div id="batchMarks"></div>
+    </section>
+    <section id="syntheticTools" class="synthetic-only">
+      <h2>Pincel</h2>
+      <label for="brushKind">Tipo de deterioro</label><select id="brushKind"></select>
+      <div id="brushColorPicker" hidden>
+        <label for="brushColor">Color del deterioro</label><select id="brushColor"></select>
+      </div>
+      <label for="brushWidth">Ancho <output id="brushWidthValue" for="brushWidth"></output></label>
+      <input id="brushWidth" type="range" min="5" max="40" value="36">
+      <label for="brushIntensity">Intensidad <output id="brushIntensityValue" for="brushIntensity"></output></label>
+      <input id="brushIntensity" type="range" min="20" max="100" value="88">
+      <p class="hint" id="syntheticSummary"></p>
+      <div class="actions">
+        <button id="saveVariant" class="primary" disabled>Guardar variante</button>
+        <button id="newVariant" hidden>Nueva variante</button>
+      </div>
+      <p class="hint" id="syntheticOutput"></p>
+    </section>
+    <div class="review-only">
+    <div class="actions">
+      <button id="done" class="primary" disabled aria-keyshortcuts="Enter">✓ Revisada y siguiente <kbd>Enter</kbd></button>
+      <button id="save" disabled>Guardar ahora</button>
+    </div>
+    <details id="comparisonPanel" hidden open>
+      <summary>Comparación con IA</summary>
+      <p id="comparisonInfo"></p>
+      <p id="comparisonNote"></p>
+      <label for="comparisonItem">Ir a una marca de IA</label>
+      <select id="comparisonItem"></select>
+    </details>
+    <details id="reviewDetails">
+      <summary>Estado y nota</summary>
+      <label for="status">Estado</label>
+      <select id="status" disabled><option value="pending">Pendiente</option><option value="needs_review">Necesita revisión</option><option value="reviewed">Revisada por vos</option></select>
+      <label for="note">Nota</label><textarea id="note" disabled placeholder="Obligatoria si necesita revisión"></textarea>
+    </details>
+    <label for="pointType">Tipo de punto nuevo</label>
+    <select id="pointType" disabled><option value="center">Confirmado</option><option value="ignore">Dudoso</option></select>
+    <h2 id="pointCount" class="points-heading">Centros editables</h2>
+    <div id="points"></div>
+    <button id="changePointType" hidden disabled></button>
+    <section id="regionsPanel" hidden>
+      <h2>Zonas dudosas</h2>
+      <div id="regions"></div>
+    </section>
+    </div>
+  </aside>
+  <section id="workspace" aria-label="Área de etiquetado">
+    <div id="toolbar">
+      <div class="row">
+        <button id="fit" disabled aria-keyshortcuts="F">Ajustar <kbd>F</kbd></button>
+        <label for="zoom">Zoom</label><input id="zoom" type="range" min="5" max="600" step="any" value="100" disabled>
+        <output id="zoomText" for="zoom">—</output>
+      </div>
+      <button id="undo" disabled aria-keyshortcuts="Control+Z Meta+Z">↶ Deshacer</button>
+      <button id="referenceToggle" class="review-only" hidden disabled aria-pressed="false" aria-keyshortcuts="R" title="Mostrar u ocultar los centros previos">Referencias <kbd>R</kbd></button>
+      <button id="comparisonToggle" class="review-only" hidden disabled aria-pressed="false">Centros IA</button>
+      <button id="comparisonRegionsToggle" class="review-only" hidden disabled aria-pressed="false">Dudas IA</button>
+      <button id="drawRegion" class="review-only" hidden disabled aria-pressed="false" aria-keyshortcuts="C">Dibujar zona dudosa <kbd>C</kbd></button>
+      <button id="heatmapToggle" class="review-only" disabled aria-pressed="false" aria-keyshortcuts="H">Mapa de calor <kbd>H</kbd></button>
+      <button id="variantLabels" class="synthetic-only" aria-pressed="true">Centros y dudas</button>
+    </div>
+    <div id="viewport" tabindex="0" aria-label="Imagen para marcar centros">
+      <svg id="canvas" xmlns="http://www.w3.org/2000/svg" style="display:none">
+        <image id="photo" pointer-events="none"></image>
+        <g id="brushPatches" pointer-events="none"></g>
+        <g id="brushGuide" pointer-events="none"></g>
+        <image id="heatmapLayer" pointer-events="none" preserveAspectRatio="none" style="display:none"></image>
+        <g id="references" pointer-events="none"></g>
+        <g id="regionsLayer" pointer-events="none"></g>
+        <g id="annotations"></g>
+        <g id="brushCenters" pointer-events="none"></g>
+      </svg>
+      <button id="deleteAnnotation" type="button" hidden>×</button>
+    </div>
+    <div id="feedback">
+      <span class="hint" id="gestureHint">Rueda para ampliar · Arrastrá para mover la foto · Clic para marcar · Supr para borrar</span>
+      <span id="heatmapStatus" role="status"></span>
+      <span id="message" role="status">Cargando…</span>
+    </div>
+  </section>
 </main>
 <script>
-if(location.protocol==='file:'){
- document.body.innerHTML='<section style="max-width:720px;margin:70px auto;padding:28px;background:#182631;border:1px solid #4b6373;border-radius:12px;line-height:1.7"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre style="padding:14px;background:#080d12">.venv/bin/python scripts/labeling/centers.py</pre><a style="color:#23cfff" href="http://127.0.0.1:8767">Abrir en http://127.0.0.1:8767</a></section>';
-}else{
-const $=id=>document.getElementById(id), ns='http://www.w3.org/2000/svg';
-const REVIEWERS=['Cata','Patru','Mathi'], pointColor='#ffd23f';
-let rows=[], index=-1, record=null, selected=-1, dirty=false, revision=0, timer=null, saving=null, ready=false, navigating=false;
-let drag=null, undoHistory=[];
-let showHeatmap=false, heatmapRequest=null, heatmapUrl=null;
-let activeReviewer=localStorage.getItem('tower-center-reviewer')||'';
-if(!REVIEWERS.includes(activeReviewer))activeReviewer='';
-$('reviewer').value=activeReviewer;$('reviewer').disabled=true;
+if (location.protocol === 'file:') {
+  document.body.innerHTML = '<section style="max-width:720px;margin:50px auto;padding:24px"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre>.venv/bin/python scripts/labeling/centers.py --relabel-mathi data/annotations/center_detection/relabel_mathi</pre><a href="http://127.0.0.1:8767/?split=train">Abrir Train en el etiquetador</a></section>';
+} else {
+const $ = id => document.getElementById(id);
+const viewport = $('viewport'), canvas = $('canvas'), zoom = $('zoom');
+const deleteButton = $('deleteAnnotation');
+const reviewers = ['Cata', 'Patru', 'Mathi'];
+const filters = ['split', 'tower', 'filter'];
+const ns = 'http://www.w3.org/2000/svg';
+const padding = 16, maxZoom = 6;
+let rows = [], index = -1, record = null, selection = null;
+let dirty = false, revision = 0, timer = null, saving = null, ready = false, busy = true;
+let activeReviewer = localStorage.getItem('tower-center-reviewer') || '';
+let fixedReviewer = null, heatmapAvailable = true, showReferences = false, showHeatmap = false;
+let showAICenters = true, showAIRegions = true, drawingRegion = false;
+let photoUrl = null, heatmapRequest = null, heatmapUrl = null;
+let camera = {scale: 1, x: 0, y: 0}, fitted = true;
+let spaceHeld = false, gesture = null, undoHistory = [];
+let mode = 'review', brushes = [], maxStrokes = 0, maxStrokePoints = 0;
+const syntheticDrafts = new Map();
+const lastBatchImageKey = 'tower-center-last-batch-image';
+let batchVariant = null;
+const isSynthetic = () => mode !== 'review';
+const isBatch = () => mode === 'scratch-batch';
+if (!reviewers.includes(activeReviewer)) activeReviewer = '';
+$('reviewer').value = activeReviewer;
 
-function message(text,error=false){$('message').textContent=text;$('message').style.color=error?'#ffb6a5':'#a8d8bf'}
-async function request(url,options){const response=await fetch(url,options);const data=await response.json();if(!response.ok)throw Error(data.error||'Error de conexión');return data}
-function centers(){return record.objects.center}
-function remember(){undoHistory.push({center:structuredClone(centers()),selected});if(undoHistory.length>100)undoHistory.shift();updateUndo()}
-function updateUndo(){$('undo').disabled=!ready||!record||!undoHistory.length}
-function undo(){if(!ready||!undoHistory.length)return;const p=undoHistory.pop();record.objects.center=p.center;selected=p.selected;mark();draw()}
-function removeSelected(){if(selected<0||!record)return;remember();centers().splice(selected,1);selected=-1;mark();draw()}
-
-function mark(){if(!record)return;dirty=true;revision++;message('Cambios sin guardar');clearTimeout(timer);timer=setTimeout(()=>flush().catch(e=>message(e.message,true)),700)}
-async function flush(){
- clearTimeout(timer);if(saving)return saving;
- saving=(async()=>{while(dirty){
-  if(!activeReviewer)throw Error('Seleccioná tu reviewer para guardar.');
-  const rev=revision, savedIndex=index;
-  const payload={index,version:rows[index].version,objects:{center:structuredClone(centers())},status:$('status').value,note:$('note').value,reviewer:activeReviewer,rechecked:!!record.rechecked};
-  message('Guardando…');
-  const result=await request('/api/save',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
-  rows[savedIndex]=result;if(rev===revision){dirty=false;if(savedIndex===index)record=structuredClone(result.record)}
-  message('Centros y revisión guardados');progress();
- }})();
- try{await saving}finally{saving=null}
+function message(text, error = false) {
+  $('message').textContent = text;
+  $('message').classList.toggle('error', error);
 }
 
-const inRound=x=>x.round_priority!==undefined;
-const imageOrder=i=>rows[i].round_priority??i;
-// Repaso: segunda mirada a una imagen ya revisada (por ejemplo, con el mapa de calor).
-const isReviewed=x=>x.record.status==='reviewed', isRechecked=x=>!!x.record.rechecked;
-const needsWork=x=>!isReviewed(x)||!isRechecked(x);
-function progress(){
- if(!activeReviewer){$('progress').textContent='Elegí un reviewer para abrir su lote';return}
- const batch=rows.filter(x=>x.assigned_reviewer===activeReviewer);
- const checked=batch.filter(x=>!needsWork(x)).length;
- $('progress').textContent=batch.some(inRound)?`${activeReviewer}: ${checked} / ${batch.length} repasadas`:`${activeReviewer}: ${batch.filter(isReviewed).length} / ${batch.length} revisadas · repaso ${batch.filter(isRechecked).length} / ${batch.length}`;
+async function request(url, options) {
+  const response = await fetch(url, options);
+  const data = await response.json();
+  if (!response.ok) throw Error(data.error || 'Error de conexión');
+  return data;
 }
-function matchesFilter(x){const f=$('filter').value;return !f||(f==='unchecked'?isReviewed(x)&&!isRechecked(x):x.record.status===f)}
-function indices(){
- if(!activeReviewer)return [];
- const visible=rows.flatMap((x,i)=>x.assigned_reviewer===activeReviewer&&(!$('tower').value||x.record.tower_id===$('tower').value)&&matchesFilter(x)?[i]:[]);
- return visible.sort((a,b)=>imageOrder(a)-imageOrder(b));
-}
-// Primero lo pendiente; si el lote ya está revisado, la primera imagen sin repasar.
-function firstToDo(m){
- if(m.length&&inRound(rows[m[0]]))return m.find(i=>needsWork(rows[i]))??m[0];
- return m.find(i=>!isReviewed(rows[i]))??m.find(i=>!isRechecked(rows[i]))??m[0];
-}
-function populate(){const m=indices();$('images').replaceChildren();for(const i of m){const o=document.createElement('option');o.value=i;o.textContent=`${rows[i].round_priority??i+1} · ${rows[i].record.file_name.split('/').pop()}`+(isRechecked(rows[i])?' ✓✓':isReviewed(rows[i])?' ✓':'');$('images').append(o)}$('images').value=index;$('prev').disabled=!m.length||m.indexOf(index)<=0;$('next').disabled=!m.length||m.indexOf(index)>=m.length-1}
 
-function resetHeatmap(){
- heatmapRequest?.abort();
- heatmapRequest=null;
- $('heatmapLayer').removeAttribute('href');
- if(heatmapUrl)URL.revokeObjectURL(heatmapUrl);
- heatmapUrl=null;
- updateHeatmap();
+let editablePoints = [], editableRegions = [];
+const centers = () => editablePoints;
+const selectedPoint = () => selection?.kind === 'point' ? selection.index : -1;
+const comparison = () => rows[index]?.comparison;
+const regionTools = () => !!fixedReviewer || editableRegions.length > 0;
+const isReviewed = entry => entry.record.status === 'reviewed';
+const isRechecked = entry => !!entry.record.rechecked;
+const inRound = entry => entry.round_priority !== undefined;
+const order = i => rows[i].round_priority ?? i;
+const needsWork = entry => !isReviewed(entry) || (!fixedReviewer && !isRechecked(entry));
+
+function batch() {
+  const split = $('split').value;
+  return rows.filter(entry => activeReviewer && entry.assigned_reviewer === activeReviewer &&
+    (!split || entry.record.split === split));
 }
-function updateHeatmap(){
- const visible=ready&&showHeatmap;
- $('heatmapToggle').disabled=!ready;
- $('heatmapToggle').setAttribute('aria-pressed',visible);
- $('heatmapLayer').style.display=visible&&heatmapUrl?'':'none';
- $('heatmapStatus').textContent=visible&&!heatmapUrl?'Calculando mapa…':'';
- if(visible&&!heatmapUrl&&!heatmapRequest)loadHeatmap();
-}
-async function loadHeatmap(){
- const controller=new AbortController();
- heatmapRequest=controller;
- try{
-  const response=await fetch('/api/heatmap?index='+index,{signal:controller.signal});
-  if(!response.ok){
-   const error=await response.json().catch(()=>({}));
-   throw Error(error.error||'No se pudo cargar el mapa de calor.');
+
+function indices() {
+  if (isSynthetic()) {
+    const batch = $('syntheticBatch').value, split = $('syntheticSplit').value, tower = $('syntheticTower').value;
+    return rows.flatMap((entry, i) => entry.synthetic_batch && (!isBatch() || entry.scratch_batch) &&
+      (!batch || entry.synthetic_batch === batch) && (!split || entry.record.split === split) &&
+      (!tower || entry.record.tower_id === tower) ? [i] : []);
   }
-  const png=await response.blob();
-  if(heatmapRequest!==controller)return;
-  heatmapUrl=URL.createObjectURL(png);
-  $('heatmapLayer').setAttribute('href',heatmapUrl);
+  const split = $('split').value, tower = $('tower').value, filter = $('filter').value;
+  return rows.flatMap((entry, i) => {
+    if (!activeReviewer || entry.assigned_reviewer !== activeReviewer ||
+        (split && entry.record.split !== split) || (tower && entry.record.tower_id !== tower)) return [];
+    const matches = filter === 'unchecked' ? isReviewed(entry) && !isRechecked(entry)
+      : !filter || entry.record.status === filter;
+    return matches ? [i] : [];
+  }).sort((a, b) => order(a) - order(b));
+}
+
+function populateTowers() {
+  const select = $('tower'), previous = select.value;
+  const towers = [...new Set(batch().map(entry => entry.record.tower_id))].sort();
+  select.replaceChildren(new Option('Todas', ''), ...towers.map(tower => new Option(tower, tower)));
+  select.value = towers.includes(previous) ? previous : '';
+}
+
+function progress() {
+  if (isSynthetic()) {
+    const count = indices().length;
+    $('progress').textContent = isBatch() ? `${count} ${count === 1 ? 'variante' : 'variantes'}`
+      : `${count} ${count === 1 ? 'imagen revisada' : 'imágenes revisadas'}`;
+    return;
+  }
+  const entries = batch();
+  const label = [activeReviewer, $('split').value].filter(Boolean).join(' · ');
+  const reviewed = entries.filter(isReviewed).length;
+  const completed = entries.filter(entry => !needsWork(entry)).length;
+  if (!activeReviewer) $('progress').textContent = 'Elegí tu lote';
+  else if (fixedReviewer) $('progress').textContent = `${label} · ${reviewed}/${entries.length} revisadas`;
+  else if (entries.some(inRound)) $('progress').textContent = `${label} · ${completed}/${entries.length} repasadas`;
+  else $('progress').textContent = `${label} · ${reviewed}/${entries.length} revisadas · ${entries.filter(isRechecked).length} repasadas`;
+}
+
+function firstToDo(list) {
+  if (fixedReviewer || (list.length && inRound(rows[list[0]]))) {
+    return list.find(i => needsWork(rows[i])) ?? list[0];
+  }
+  return list.find(i => !isReviewed(rows[i])) ?? list.find(i => !isRechecked(rows[i])) ?? list[0];
+}
+
+function batchImageKey({tower_id, file_name}) {
+  return JSON.stringify([tower_id, file_name]);
+}
+
+function lastBatchImage(list) {
+  const saved = localStorage.getItem(lastBatchImageKey);
+  return list.find(i => batchImageKey(rows[i].record) === saved);
+}
+
+function neighbor(list, direction) {
+  if (index < 0) return undefined;
+  if (isSynthetic()) return list[list.indexOf(index) + direction];
+  const after = i => direction * (order(i) - order(index)) > 0;
+  return direction > 0 ? list.find(after) : list.findLast(after);
+}
+
+function populate() {
+  const list = indices(), position = list.indexOf(index);
+  $('images').replaceChildren(...list.map(i => {
+    const entry = rows[i];
+    const flag = isRechecked(entry) ? ' ✓✓' : isReviewed(entry) ? ' ✓' : '';
+    const name = entry.record.file_name.split('/').pop();
+    return new Option(`${entry.record.tower_id} · ${name}${flag}`, i);
+  }));
+  $('images').value = index;
+  $('images').disabled = busy || !list.length;
+  $('position').textContent = position < 0 ? '' : isBatch()
+    ? `Imagen ${position + 1}/${list.length}` : `Imagen ${position + 1} de ${list.length}`;
+  $('prev').disabled = busy || neighbor(list, -1) === undefined;
+  $('next').disabled = busy || neighbor(list, 1) === undefined;
+}
+
+function updateControls() {
+  $('mode').disabled = busy || !brushes.length;
+  $('reviewer').disabled = busy || !!fixedReviewer;
+  for (const id of filters) $(id).disabled = busy;
+  for (const id of ['fit', 'zoom', 'save', 'done', 'pointType', 'status', 'note', 'heatmapToggle', 'referenceToggle', 'undo']) {
+    $(id).disabled = busy || !ready;
+  }
+  $('heatmapToggle').disabled ||= !heatmapAvailable;
+  $('undo').disabled ||= !undoHistory.length;
+  for (const id of ['comparisonToggle', 'comparisonRegionsToggle']) {
+    $(id).hidden = !ready || !record?.ai_annotations;
+    $(id).disabled = busy || !ready;
+  }
+  $('drawRegion').hidden = !ready || !regionTools();
+  $('drawRegion').disabled = busy || !ready;
+  $('comparisonItem').disabled = busy || !ready || $('comparisonItem').options.length < 2;
+  $('changePointType').disabled = busy || !ready || selectedPoint() < 0;
+  deleteButton.disabled = busy || !ready;
+  for (const button of document.querySelectorAll('#points button, #regions button')) button.disabled = busy;
+  updateSyntheticControls();
+}
+
+function updateSyntheticFilters() {
+  const sources = isBatch() ? rows.filter(entry => entry.scratch_batch) : rows;
+  const batches = [...new Set(sources.map(entry => entry.synthetic_batch).filter(Boolean))].sort();
+  const batch = $('syntheticBatch'), previous = batch.value;
+  batch.replaceChildren(new Option('Todos los lotes', ''), ...batches.map(name => new Option(name)));
+  batch.value = batches.includes(previous) ? previous : '';
+  const tower = $('syntheticTower'), selected = tower.value, split = $('syntheticSplit').value;
+  const towers = [...new Set(sources.filter(entry => entry.synthetic_batch &&
+    (!batch.value || entry.synthetic_batch === batch.value) && (!split || entry.record.split === split))
+    .map(entry => entry.record.tower_id))].sort();
+  tower.replaceChildren(new Option('Todas', ''), ...towers.map(name => new Option(name)));
+  tower.value = towers.includes(selected) ? selected : '';
+}
+
+function draftChanged(draft, version = rows[index]?.version) {
+  return draft.parts.length > 0 && (!draft.saved || draft.parts.length !== draft.saved.parts.length ||
+    draft.saved.version !== version ||
+    draft.parts.some((part, i) => part !== draft.saved.parts[i]));
+}
+
+function syntheticCenters() {
+  const used = new Set((record?.objects.center ?? []).map(point => point.join(',')));
+  return (syntheticDrafts.get(index)?.parts ?? []).flatMap(part => part.centers.filter(point => {
+    const key = point.join(',');
+    if (used.has(key)) return false;
+    used.add(key);
+    return true;
+  }));
+}
+
+function updateSyntheticControls() {
+  for (const id of ['syntheticBatch', 'syntheticSplit', 'syntheticTower']) $(id).disabled = busy;
+  for (const id of ['brushKind', 'brushColor', 'brushWidth', 'brushIntensity', 'variantLabels']) $(id).disabled = busy || !ready;
+  if (!isSynthetic()) return;
+  if (isBatch()) {
+    for (const button of $('batchMarks').querySelectorAll('button')) button.disabled = busy || !ready;
+    return;
+  }
+  const draft = syntheticDrafts.get(index), count = draft?.parts.length ?? 0;
+  const changed = !!draft && draftChanged(draft);
+  $('undo').disabled = busy || !ready || !count;
+  $('saveVariant').disabled = busy || !ready || !changed;
+  $('newVariant').hidden = !ready || changed || !draft?.saved;
+  $('newVariant').disabled = busy;
+  const train = rows[index]?.synthetic_train;
+  $('syntheticSummary').textContent = ready
+    ? `${count} ${count === 1 ? 'trazo' : 'trazos'} · ${syntheticCenters().length} centros nuevos` : '';
+  $('syntheticOutput').textContent = ready ? [
+    train ? '' : 'Esta variante queda fuera del entrenamiento por la partición o la torre de origen.',
+    draft?.saved && !changed ? `Copia: ${draft.saved.result.file_name} · Manifiesto: ${draft.saved.result.manifest}` : '',
+  ].filter(Boolean).join(' ') : '';
+}
+
+function renderPatches() {
+  const parts = mode === 'synthetic' && ready ? syntheticDrafts.get(index)?.parts ?? [] : [];
+  $('brushPatches').replaceChildren(...parts.map(({url, box: [x, y, width, height]}) =>
+    svg('image', {href: url, x, y, width, height})));
+  drawMarkers();
+}
+
+function undoBrush() {
+  const draft = syntheticDrafts.get(index);
+  if (!ready || busy || !draft?.parts.length) return;
+  cancelGesture();
+  draft.parts.pop();
+  renderPatches();
+  updateSyntheticControls();
+  message(draftChanged(draft) ? 'Variante sin guardar' : 'Último trazo quitado');
+}
+
+function postSynthetic(action, data) {
+  return request(`/api/synthetic/${action}`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({index, version: rows[index].version, ...data}),
+  });
+}
+
+function applyMode(nextMode) {
+  mode = nextMode;
+  document.body.classList.toggle('synthetic', isSynthetic());
+  document.body.classList.toggle('scratch-batch', isBatch());
+  if (isSynthetic()) updateSyntheticFilters();
+}
+
+function renderBatchMarks() {
+  const marks = batchVariant?.marks ?? [];
+  $('batchTitle').textContent = `Deterioros del lote (${marks.length})`;
+  $('batchMarks').replaceChildren(...marks.map(({label = 'Raspón lineal', width, intensity, centers}, i) => {
+    const row = document.createElement('div');
+    row.className = 'point';
+    const focus = document.createElement('button');
+    focus.textContent = `${i + 1} · ${label} · ${width} px · ${intensity}%`;
+    focus.setAttribute('aria-label', `Ver marca ${i + 1}, ${label}, ${width} píxeles, intensidad ${intensity}%`);
+    focus.onclick = () => focusMark(centers.length === 1 ? centers[0] : regionBetween(...centers));
+    const remove = document.createElement('button');
+    remove.textContent = 'Quitar';
+    remove.setAttribute('aria-label', `Quitar marca ${i + 1}, ${label}`);
+    remove.onclick = () => removeBatchStroke(i);
+    row.append(focus, remove);
+    return row;
+  }));
+}
+
+function removeBatchStroke(strokeIndex) {
+  const current = index, list = indices();
+  const next = neighbor(list, 1) ?? neighbor(list, -1);
+  const previousCamera = camera, wasFitted = fitted;
+  return navigate(async () => {
+    message('Quitando marca…');
+    const {remaining} = await postSynthetic('batch/remove', {
+      batch_version: batchVariant.version, stroke_index: strokeIndex,
+    });
+    if (remaining) {
+      await openImage(current);
+      fitted = wasFitted;
+      if (!fitted) setCamera(previousCamera.scale, previousCamera.x, previousCamera.y);
+      message('Marca quitada y variante guardada');
+    } else {
+      rows[current].scratch_batch = false;
+      updateSyntheticFilters();
+      progress();
+      await openImage(next);
+      message('Se quitó la variante del lote al borrar su última marca');
+    }
+  });
+}
+
+function previewBrush(stroke) {
+  if (!stroke.points.length) return;
+  return navigate(async () => {
+    message('Aplicando pincel…');
+    const {png, box, centers} = await postSynthetic('preview', {stroke});
+    const draft = syntheticDrafts.get(index) ?? {parts: []};
+    draft.parts.push({stroke, box, centers, url: `data:image/png;base64,${png}`});
+    syntheticDrafts.set(index, draft);
+    renderPatches();
+    message('Variante sin guardar');
+  });
+}
+
+function saveVariant(advance = false) {
+  const draft = syntheticDrafts.get(index);
+  if (!ready || busy || gesture?.type === 'brush') return;
+  if (!draft?.parts.length) {
+    message('Agregá un trazo para guardar una variante.');
+    return;
+  }
+  const next = advance ? neighbor(indices(), 1) : undefined;
+  return navigate(async () => {
+    if (draftChanged(draft)) {
+      message('Guardando variante…');
+      const result = await postSynthetic('save', {strokes: draft.parts.map(part => part.stroke)});
+      draft.saved = {parts: [...draft.parts], result, version: rows[index].version};
+    }
+    if (next !== undefined) await openImage(next);
+    else message(advance ? 'Variante guardada. Es la última imagen del filtro.' : 'Variante guardada');
+  });
+}
+
+function mark() {
+  dirty = true;
+  revision++;
+  message('Cambios sin guardar');
+  clearTimeout(timer);
+  timer = setTimeout(() => flush().catch(error => message(error.message, true)), 700);
+}
+
+function flush() {
+  clearTimeout(timer);
+  if (saving) return saving;
+  if (!dirty) return Promise.resolve();
+  saving = (async () => {
+    while (dirty) {
+      const rev = revision;
+      const payload = {
+        index, version: rows[index].version,
+        objects: {
+          center: centers().filter(([, , type]) => type === 'center').map(([x, y]) => [x, y]),
+          ignore: centers().filter(([, , type]) => type === 'ignore').map(([x, y]) => [x, y]),
+        },
+        ...(regionTools() || record.ignore_regions_xyxy ? {ignore_regions_xyxy: editableRegions.map(({box}) => box)} : {}),
+        ...(record.ai_annotations ? {ai_annotations: {
+          centers: centers().filter(([, , , ai]) => ai).map(([x, y]) => [x, y]),
+          regions: editableRegions.filter(({ai}) => ai).map(({box}) => box),
+        }} : {}),
+        status: $('status').value, note: $('note').value,
+        reviewer: activeReviewer, rechecked: !!record.rechecked,
+      };
+      message('Guardando…');
+      const result = await request('/api/save', {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
+      });
+      rows[index] = result;
+      if (revision === rev) {
+        record = structuredClone(result.record);
+        dirty = false;
+      }
+      progress();
+      if (!busy) populate();
+    }
+    message('Guardado');
+  })().finally(() => { saving = null; });
+  return saving;
+}
+
+async function navigate(action) {
+  if (busy) return;
+  busy = true;
+  cancelGesture();
+  updateControls();
+  populate();
+  try {
+    await action();
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    busy = false;
+    updateControls();
+    populate();
+  }
+}
+
+function resetHeatmap() {
+  heatmapRequest?.abort();
+  heatmapRequest = null;
+  if (heatmapUrl) URL.revokeObjectURL(heatmapUrl);
+  heatmapUrl = null;
+  $('heatmapLayer').removeAttribute('href');
   updateHeatmap();
- }catch(e){
-  if(heatmapRequest===controller&&showHeatmap)$('heatmapStatus').textContent=e.message;
- }finally{
-  if(heatmapRequest===controller)heatmapRequest=null;
- }
-}
-function toggleHeatmap(){
- if(!ready)return;
- showHeatmap=!showHeatmap;
- updateHeatmap();
 }
 
-async function go(next){
- if(navigating)return;navigating=true;$('reviewer').disabled=true;
- try{await flush();if(next<0||next>=rows.length||rows[next].assigned_reviewer!==activeReviewer)return;
-  ready=false;index=next;record=structuredClone(rows[index].record);selected=-1;undoHistory=[];updateUndo();resetHeatmap();
-  const href='/api/image?index='+index;
-  $('canvas').setAttribute('viewBox',`0 0 ${record.width} ${record.height}`);
-  for(const id of ['photo','heatmapLayer']){
-   $(id).setAttribute('width',record.width);
-   $(id).setAttribute('height',record.height);
+function updateHeatmap() {
+  const visible = !isSynthetic() && ready && heatmapAvailable && showHeatmap;
+  $('heatmapToggle').setAttribute('aria-pressed', visible);
+  $('heatmapLayer').style.display = visible && heatmapUrl ? '' : 'none';
+  $('heatmapStatus').textContent = visible && !heatmapUrl ? 'Calculando mapa…' : '';
+  if (visible && !heatmapUrl && !heatmapRequest) loadHeatmap();
+}
+
+async function loadHeatmap() {
+  const controller = new AbortController();
+  heatmapRequest = controller;
+  try {
+    const response = await fetch('/api/heatmap?index=' + index, {signal: controller.signal});
+    if (!response.ok) {
+      const error = await response.json().catch(() => ({}));
+      throw Error(error.error || 'No se pudo cargar el mapa de calor.');
+    }
+    const png = await response.blob();
+    if (heatmapRequest !== controller) return;
+    heatmapUrl = URL.createObjectURL(png);
+    $('heatmapLayer').setAttribute('href', heatmapUrl);
+    updateHeatmap();
+  } catch (error) {
+    if (heatmapRequest === controller && showHeatmap) $('heatmapStatus').textContent = error.message;
+  } finally {
+    if (heatmapRequest === controller) heatmapRequest = null;
   }
-  $('photo').setAttribute('href',href);
-  $('filename').textContent=`${record.file_name} · ${record.width} × ${record.height} px · ${record.split} · origen de los centros: ${record.center_source} · último reviewer: ${record.reviewer||'ninguno'}`;
-  $('status').value=record.status;$('note').value=record.note||'';populate();draw();message('Cargando imagen…');
-  const img=new Image();await new Promise((ok,fail)=>{img.onload=ok;img.onerror=()=>fail(Error('No se pudo cargar la imagen.'));img.src=href});
-  ready=true;fit();updateHeatmap();message('Clic sobre un daño para marcar su centro');
- }catch(e){message(e.message,true);$('images').value=index}finally{navigating=false;$('reviewer').disabled=false}
 }
 
-function svg(tag,attrs){const n=document.createElementNS(ns,tag);for(const [k,v] of Object.entries(attrs))n.setAttribute(k,v);return n}
-function zoomFactor(){return Number($('zoom').value)/100}
-function draw(){
- if(!record)return;
- const annotations=$('annotations');
- annotations.replaceChildren();
- const r=6/zoomFactor(), arm=11/zoomFactor();
- centers().forEach(([x,y],i)=>{
-  const color=i===selected?'#ffffff':pointColor, g=svg('g',{'data-point':i,style:'cursor:move'});
-  g.append(svg('circle',{cx:x,cy:y,r:r*1.6,fill:'transparent'}));
-  g.append(svg('circle',{cx:x,cy:y,r,fill:'none',stroke:'#000','stroke-width':4,'vector-effect':'non-scaling-stroke'}));
-  g.append(svg('circle',{cx:x,cy:y,r,fill:'none',stroke:color,'stroke-width':2,'vector-effect':'non-scaling-stroke'}));
-  for(const [x1,y1,x2,y2] of [[x-arm,y,x-r,y],[x+r,y,x+arm,y],[x,y-arm,x,y-r],[x,y+r,x,y+arm]])g.append(svg('line',{x1,y1,x2,y2,stroke:color,'stroke-width':2,'vector-effect':'non-scaling-stroke'}));
-  const t=svg('text',{x:x+r,y:y-r,fill:color,'font-size':14/zoomFactor(),stroke:'#000','stroke-width':.8,'paint-order':'stroke','pointer-events':'none'});t.textContent=i+1;g.append(t);
-  annotations.append(g);
- });
- renderList();updateUndo();
+function clearImage() {
+  ready = false;
+  index = -1;
+  record = null;
+  selection = null;
+  editablePoints = [];
+  editableRegions = [];
+  batchVariant = null;
+  renderBatchMarks();
+  setRegionMode(false);
+  undoHistory = [];
+  resetHeatmap();
+  if (photoUrl) URL.revokeObjectURL(photoUrl);
+  photoUrl = null;
+  $('photo').removeAttribute('href');
+  $('brushPatches').replaceChildren();
+  canvas.style.display = 'none';
+  $('zoomText').textContent = '—';
+  $('filename').textContent = '';
+  $('status').value = 'pending';
+  $('note').value = '';
+  $('reviewDetails').open = false;
+  drawMarkers();
+  renderPoints();
+  renderComparison();
+  updateControls();
 }
-function renderList(){
- $('points').replaceChildren();
- centers().forEach(([x,y],i)=>{
-  const card=document.createElement('div');card.className='point'+(i===selected?' active':'');
-  const label=document.createElement('span');label.textContent=`Centro ${i+1} · (${Math.round(x)}, ${Math.round(y)})`;
-  const del=document.createElement('button');del.textContent='×';del.title='Borrar centro';del.onclick=e=>{e.stopPropagation();selected=i;removeSelected()};
-  card.append(label,del);card.onclick=()=>{selected=i;draw()};$('points').append(card);
- });
+
+async function openImage(next) {
+  clearImage();
+  if (next === undefined) {
+    message(isSynthetic() ? 'No hay imágenes revisadas en este filtro.'
+      : activeReviewer ? 'No hay imágenes con este filtro.' : 'Elegí tu nombre para abrir el lote.');
+    return;
+  }
+  index = next;
+  record = structuredClone(rows[next].record);
+  const aiCenters = new Set(record.ai_annotations?.centers.map(point => point.join(',')));
+  const aiRegions = new Set(record.ai_annotations?.regions.map(box => box.join(',')));
+  editablePoints = [
+    ...record.objects.center.map(([x, y]) => [x, y, 'center', aiCenters.has(`${x},${y}`)]),
+    ...(record.objects.ignore ?? []).map(([x, y]) => [x, y, 'ignore', aiCenters.has(`${x},${y}`)]),
+  ];
+  editableRegions = (record.ignore_regions_xyxy ?? []).map(box => ({box, ai: aiRegions.has(box.join(','))}));
+  $('filename').textContent = `${record.file_name} · ${record.width} × ${record.height} px`;
+  $('status').value = record.status;
+  $('note').value = record.note || '';
+  $('reviewDetails').open = !!record.note || record.status === 'needs_review';
+  populate();
+  message('Cargando imagen…');
+  let imagePath = '/api/image?index=' + next;
+  if (isBatch()) {
+    batchVariant = await request('/api/synthetic/batch?index=' + next);
+    imagePath = `/api/synthetic/batch/image?index=${next}&version=${batchVariant.version}`;
+    renderBatchMarks();
+  }
+  const imageResponse = await fetch(imagePath);
+  if (!imageResponse.ok) {
+    const error = await imageResponse.json().catch(() => ({}));
+    throw Error(error.error || 'No se pudo cargar la imagen.');
+  }
+  const url = URL.createObjectURL(await imageResponse.blob());
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+  } catch (error) {
+    URL.revokeObjectURL(url);
+    throw Error('No se pudo abrir la imagen.');
+  }
+  photoUrl = url;
+  canvas.setAttribute('viewBox', `0 0 ${record.width} ${record.height}`);
+  for (const id of ['photo', 'heatmapLayer']) {
+    $(id).setAttribute('width', record.width);
+    $(id).setAttribute('height', record.height);
+  }
+  $('photo').setAttribute('href', photoUrl);
+  canvas.style.display = '';
+  ready = true;
+  if (isBatch()) localStorage.setItem(lastBatchImageKey, batchImageKey(record));
+  fit();
+  if (isSynthetic()) renderPatches();
+  else {
+    renderPoints();
+    renderComparison();
+  }
+  updateHeatmap();
+  viewport.focus({preventScroll: true});
+  const draft = syntheticDrafts.get(index);
+  message(isBatch() ? 'Variante del lote' : isSynthetic() ? (draft && draftChanged(draft) ? 'Variante sin guardar' : 'Pintá sobre el recubrimiento')
+    : aiCenters.size || aiRegions.size ? 'Revisá las marcas de IA' : 'Marcá el centro de cada daño');
 }
-function scale(){if(!record)return;const f=zoomFactor();$('canvas').style.width=record.width*f+'px';$('canvas').style.height=record.height*f+'px';$('zoomText').textContent=$('zoom').value+'%';draw()}
-function fit(){if(!record)return;const v=$('viewport');$('zoom').value=Math.max(5,Math.min(100,Math.floor(100*Math.min((v.clientWidth-32)/record.width,(v.clientHeight-32)/record.height))));scale()}
-function point(e){const b=$('canvas').getBoundingClientRect();return [Math.max(0,Math.min(record.width-1,(e.clientX-b.left)*record.width/b.width)),Math.max(0,Math.min(record.height-1,(e.clientY-b.top)*record.height/b.height))]}
 
-$('canvas').onpointerdown=e=>{
- if(!ready||e.button!==0)return;e.preventDefault();
- const hit=e.target.closest('[data-point]');
- if(hit){selected=Number(hit.getAttribute('data-point'));drag={moved:false,before:structuredClone(centers())};$('canvas').setPointerCapture(e.pointerId);draw();return}
- remember();const [x,y]=point(e);centers().push([Math.round(x),Math.round(y)]);selected=centers().length-1;mark();draw();
-};
-$('canvas').onpointermove=e=>{if(!drag)return;const [x,y]=point(e);if(!drag.moved){undoHistory.push({center:drag.before,selected});drag.moved=true}centers()[selected]=[Math.round(x),Math.round(y)];draw()};
-$('canvas').onpointerup=()=>{if(drag&&drag.moved)mark();drag=null};
-$('canvas').onpointercancel=()=>{drag=null;draw()};
+function go(next) {
+  if (next === undefined || (next === index && ready)) return;
+  return navigate(async () => {
+    await flush();
+    await openImage(next);
+  });
+}
 
-document.addEventListener('keydown',e=>{
- if(e.target.closest('input,textarea,select'))return;
- if((e.ctrlKey||e.metaKey)&&!e.shiftKey&&e.key.toLowerCase()==='z'){e.preventDefault();undo()}
- else if(e.key.toLowerCase()==='h'&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.repeat){e.preventDefault();toggleHeatmap()}
- else if(e.key==='Delete'||e.key==='Backspace'){e.preventDefault();removeSelected()}
- else if(e.key==='Enter'&&!e.target.closest('#heatmapToggle')){e.preventDefault();$('done').click()}
+function done() {
+  if (!ready || busy || isSynthetic()) return;
+  return navigate(async () => {
+    if (!fixedReviewer && (inRound(rows[index]) || isReviewed(rows[index]))) record.rechecked = true;
+    $('status').value = 'reviewed';
+    mark();
+    await flush();
+    const pending = indices().filter(i => needsWork(rows[i]));
+    const next = neighbor(pending, 1) ?? pending[0];
+    if (next !== undefined) await openImage(next);
+    else {
+      if (!indices().includes(index)) clearImage();
+      message(fixedReviewer ? 'No quedan imágenes pendientes en este filtro.'
+        : 'No quedan imágenes pendientes ni sin repasar en este filtro.');
+    }
+  });
+}
+
+function svg(tag, attributes) {
+  const element = document.createElementNS(ns, tag);
+  for (const [key, value] of Object.entries(attributes)) element.setAttribute(key, value);
+  return element;
+}
+
+function regionMarker([x0, y0, x1, y1], ai = false) {
+  const color = ai ? 'var(--proposal-region)' : 'var(--region)';
+  return svg('rect', {x: x0, y: y0, width: x1 - x0, height: y1 - y0,
+    fill: color, 'fill-opacity': ai ? .12 : .18,
+    stroke: color, 'stroke-width': 2, 'stroke-dasharray': ai ? '5 3' : 'none',
+    'vector-effect': 'non-scaling-stroke'});
+}
+
+function drawRegions() {
+  const regions = editableRegions.flatMap(({box, ai}, i) => {
+    if (ai && !showAIRegions && !isSynthetic()) return [];
+    const marker = regionMarker(box, ai);
+    marker.setAttribute('data-region', i);
+    if (selection?.kind === 'region' && selection.index === i) marker.setAttribute('stroke', '#fff');
+    return marker;
+  });
+  if (gesture?.type === 'region' && gesture.preview) regions.push(regionMarker(gesture.preview));
+  $('regionsLayer').replaceChildren(...regions);
+}
+
+function drawMarkers() {
+  const references = $('references'), annotations = $('annotations');
+  references.replaceChildren();
+  annotations.replaceChildren();
+  $('brushCenters').replaceChildren();
+  $('referenceToggle').setAttribute('aria-pressed', ready && showReferences);
+  $('comparisonToggle').setAttribute('aria-pressed', ready && !!record?.ai_annotations && showAICenters);
+  $('comparisonRegionsToggle').setAttribute('aria-pressed', ready && !!record?.ai_annotations && showAIRegions);
+  drawRegions();
+  positionDeleteButton();
+  if (!ready) return;
+  const r = 6 / camera.scale;
+  if (showReferences && !isSynthetic()) {
+    for (const [x, y] of rows[index].reference_centers ?? []) {
+      references.append(svg('circle', {cx: x, cy: y, r: r * 1.45, fill: 'none',
+        stroke: 'var(--reference)', 'stroke-width': 2, 'stroke-dasharray': '3 2',
+        'vector-effect': 'non-scaling-stroke'}));
+    }
+  }
+  centers().forEach(([x, y, type, ai], i) => {
+    const color = i === selectedPoint() ? '#fff' : type === 'ignore' ? '#f0a6ff' : ai ? 'var(--proposal)' : 'var(--point)';
+    const marker = svg('g', {'data-point': i, display: ai && !showAICenters && !isSynthetic() ? 'none' : 'inline'});
+    marker.append(
+      svg('circle', {cx: x, cy: y, r: r * 1.3, fill: 'transparent'}),
+      svg('circle', {cx: x, cy: y, r, fill: 'none', stroke: '#000', 'stroke-width': 4,
+        'vector-effect': 'non-scaling-stroke'}),
+      svg('circle', {cx: x, cy: y, r, fill: 'none', stroke: color, 'stroke-width': 2,
+        'stroke-dasharray': type === 'ignore' ? '3 2' : 'none',
+        'vector-effect': 'non-scaling-stroke'}),
+      svg('circle', {cx: x, cy: y, r: r / 4, fill: color, 'pointer-events': 'none'}),
+    );
+    const number = svg('text', {x: x + r, y: y - r, fill: color, 'font-size': 13 / camera.scale,
+      stroke: '#000', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke',
+      'paint-order': 'stroke', 'pointer-events': 'none'});
+    number.textContent = i + 1;
+    marker.append(number);
+    annotations.append(marker);
+  });
+  if (isSynthetic()) {
+    const marks = isBatch() ? (batchVariant?.marks ?? []).flatMap(({centers}, i) =>
+      centers.map(([x, y]) => [x, y, i + 1])) : syntheticCenters();
+    for (const [cx, cy, label] of marks) {
+      $('brushCenters').append(
+        svg('circle', {cx, cy, r, fill: 'none', stroke: '#000', 'stroke-width': 4,
+          'vector-effect': 'non-scaling-stroke'}),
+        svg('circle', {cx, cy, r, fill: 'none', stroke: '#ff895e', 'stroke-width': 2,
+          'vector-effect': 'non-scaling-stroke'}),
+        svg('circle', {cx, cy, r: r / 4, fill: '#ff895e'}),
+      );
+      if (label) {
+        const number = svg('text', {x: cx + r, y: cy - r, fill: '#ff895e', 'font-size': 13 / camera.scale,
+          stroke: '#000', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke', 'paint-order': 'stroke'});
+        number.textContent = label;
+        $('brushCenters').append(number);
+      }
+    }
+  }
+  if (gesture?.type === 'point' && gesture.preview) previewPoint();
+}
+
+function renderPoints() {
+  const list = $('points');
+  list.replaceChildren();
+  const points = ready ? centers() : [];
+  const selected = selectedPoint();
+  const label = 'Centros editables';
+  $('pointCount').textContent = ready ? `${label} (${points.length})` : label;
+  const changeType = $('changePointType');
+  changeType.hidden = !fixedReviewer || selected < 0;
+  changeType.textContent = points[selected]?.[2] === 'ignore' ? 'Confirmar punto seleccionado' : 'Pasar punto a dudoso';
+  changeType.disabled = busy || selected < 0;
+  points.forEach(([x, y, type, ai], i) => {
+    const row = document.createElement('div');
+    row.className = 'point';
+    const select = document.createElement('button');
+    select.textContent = `${i + 1} · ${ai ? 'Centro IA · ' : ''}${type === 'ignore' ? 'Dudoso' : 'Confirmado'} · (${Math.round(x)}, ${Math.round(y)})`;
+    select.setAttribute('aria-pressed', i === selected);
+    select.onclick = () => { selectAnnotation({kind: 'point', index: i}); viewport.focus({preventScroll: true}); };
+    const remove = document.createElement('button');
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Borrar centro ${i + 1}`);
+    remove.onclick = () => { removeAnnotation({kind: 'point', index: i}); viewport.focus({preventScroll: true}); };
+    row.append(select, remove);
+    list.append(row);
+  });
+  $('regionsPanel').hidden = !ready || !editableRegions.length;
+  $('regions').replaceChildren(...editableRegions.map(({box, ai}, i) => {
+    const row = document.createElement('div');
+    row.className = 'point';
+    const focus = document.createElement('button');
+    focus.textContent = `${ai ? 'Duda IA' : 'Zona'} ${i + 1} · ${box.map(Math.round).join(', ')}`;
+    focus.setAttribute('aria-pressed', selection?.kind === 'region' && selection.index === i);
+    focus.onclick = () => {
+      selectAnnotation({kind: 'region', index: i});
+      focusMark(box);
+      viewport.focus({preventScroll: true});
+    };
+    const remove = document.createElement('button');
+    remove.textContent = '×';
+    remove.setAttribute('aria-label', `Quitar zona ${i + 1}`);
+    remove.onclick = () => { removeAnnotation({kind: 'region', index: i}); viewport.focus({preventScroll: true}); };
+    row.append(focus, remove);
+    return row;
+  }));
+}
+
+function renderComparison() {
+  const proposals = comparison();
+  const panel = $('comparisonPanel'), item = $('comparisonItem');
+  const aiPoints = centers().flatMap(([x, y, , ai], i) =>
+    ai ? [new Option(`Centro IA ${i + 1} · (${Math.round(x)}, ${Math.round(y)})`, `point:${i}`)] : []);
+  const aiRegions = editableRegions.flatMap(({box, ai}, i) =>
+    ai ? [new Option(`Duda IA ${i + 1} · (${box.map(Math.round).join(', ')})`, `region:${i}`)] : []);
+  panel.hidden = !ready || !(proposals || aiPoints.length || aiRegions.length);
+  item.replaceChildren(new Option('Elegí una marca', ''), ...aiPoints, ...aiRegions);
+  if (panel.hidden) return;
+  syncComparisonSelection();
+  const references = rows[index].reference_centers.length;
+  const visibility = {
+    adequate: 'Visibilidad adecuada', limited: 'Visibilidad limitada', unassessable: 'No evaluable',
+  }[proposals?.visibility];
+  $('comparisonInfo').textContent = [
+    `${references} de referencia`, `Centros IA (${aiPoints.length})`, `Dudas IA (${aiRegions.length})`, visibility,
+  ].filter(Boolean).join(' · ');
+  $('comparisonNote').textContent = proposals?.note ?? '';
+}
+
+function isAIMark(annotation) {
+  if (!annotation) return false;
+  const {kind, index} = annotation;
+  return kind === 'point' ? centers()[index]?.[3] : editableRegions[index]?.ai;
+}
+
+function syncComparisonSelection() {
+  $('comparisonItem').value = isAIMark(selection) ? `${selection.kind}:${selection.index}` : '';
+}
+
+function focusMark(mark) {
+  if (!ready || busy) return;
+  const [x0, y0, x1 = x0, y1 = y0] = mark;
+  const x = (x0 + x1) / 2, y = (y0 + y1) / 2;
+  const scale = Math.max(fitScale(), Math.min(1,
+    (viewport.clientWidth - 2 * padding) / (x1 - x0 || 1),
+    (viewport.clientHeight - 2 * padding) / (y1 - y0 || 1)));
+  fitted = false;
+  setCamera(scale, viewport.clientWidth / 2 - x * scale, viewport.clientHeight / 2 - y * scale);
+}
+
+function selectAnnotation(next) {
+  selection = next;
+  if (isAIMark(selection)) {
+    if (selection.kind === 'point') showAICenters = true;
+    else showAIRegions = true;
+  }
+  syncComparisonSelection();
+  drawMarkers();
+  renderPoints();
+}
+
+function remember() {
+  undoHistory.push({points: structuredClone(centers()), regions: structuredClone(editableRegions), selection});
+  if (undoHistory.length > 100) undoHistory.shift();
+}
+
+function pointsChanged() {
+  mark();
+  drawMarkers();
+  renderPoints();
+  renderComparison();
+  updateControls();
+}
+
+function undo() {
+  if (isBatch()) return;
+  if (isSynthetic()) return undoBrush();
+  if (!ready || busy || !undoHistory.length) return;
+  cancelGesture();
+  const previous = undoHistory.pop();
+  editablePoints = previous.points;
+  editableRegions = previous.regions;
+  selection = previous.selection;
+  pointsChanged();
+}
+
+function removeAnnotation(annotation = selection) {
+  if (!ready || busy || !annotation || isSynthetic()) return;
+  const {kind, index} = annotation;
+  cancelGesture();
+  remember();
+  const items = kind === 'point' ? centers() : editableRegions;
+  items.splice(index, 1);
+  selection = null;
+  pointsChanged();
+}
+
+const clamp = (number, min, max) => Math.max(min, Math.min(max, number));
+
+function positionDeleteButton() {
+  deleteButton.hidden = true;
+  if (!ready || !selection) return;
+  const {kind, index} = selection;
+  const point = kind === 'point';
+  if (isAIMark(selection) && !(point ? showAICenters : showAIRegions)) return;
+  const mark = point
+    ? (gesture?.type === 'point' && gesture.preview) || centers()[index]
+    : editableRegions[index].box;
+  const [x0, y0] = mark;
+  const [x1, y1] = point ? [x0, y0] : mark.slice(2);
+  const left = Math.max(0, camera.x + x0 * camera.scale);
+  const right = Math.min(viewport.clientWidth, camera.x + x1 * camera.scale);
+  const top = Math.max(0, camera.y + y0 * camera.scale);
+  const bottom = Math.min(viewport.clientHeight, camera.y + y1 * camera.scale);
+  if (left > right || top > bottom) return;
+  const gap = point ? 10 : 5;
+  const above = top - gap - 28;
+  deleteButton.style.left = `${clamp((left + right) / 2, 14, viewport.clientWidth - 14)}px`;
+  deleteButton.style.top = `${above >= 2 ? above : clamp(top + gap, 2, viewport.clientHeight - 30)}px`;
+  deleteButton.setAttribute('aria-label', `Borrar ${point ? 'punto' : 'zona'} ${index + 1}`);
+  deleteButton.hidden = false;
+}
+
+function fitScale() {
+  return Math.min(1, Math.max(0.01, Math.min(
+    (viewport.clientWidth - 2 * padding) / record.width,
+    (viewport.clientHeight - 2 * padding) / record.height,
+  )));
+}
+
+function setCamera(scale, x, y) {
+  const width = record.width * scale, height = record.height * scale;
+  const place = (offset, size, limit) => size <= limit - 2 * padding
+    ? (limit - size) / 2 : clamp(offset, limit - size - padding, padding);
+  x = place(x, width, viewport.clientWidth);
+  y = place(y, height, viewport.clientHeight);
+  const scaleChanged = camera.scale !== scale;
+  camera = {scale, x, y};
+  canvas.style.width = width + 'px';
+  canvas.style.height = height + 'px';
+  canvas.style.transform = `translate(${x}px, ${y}px)`;
+  zoom.min = Math.min(5, fitScale() * 100);
+  zoom.value = scale * 100;
+  $('zoomText').textContent = Math.round(scale * 100) + '%';
+  if (scaleChanged) drawMarkers();
+  else positionDeleteButton();
+}
+
+function fit() {
+  if (!ready) return;
+  fitted = true;
+  const scale = fitScale();
+  setCamera(scale, (viewport.clientWidth - record.width * scale) / 2,
+    (viewport.clientHeight - record.height * scale) / 2);
+  drawMarkers();
+}
+
+function zoomAt(scale, x, y) {
+  scale = clamp(scale, Math.min(0.05, fitScale()), maxZoom);
+  if (scale === camera.scale) return;
+  fitted = false;
+  const ratio = scale / camera.scale;
+  setCamera(scale, x - (x - camera.x) * ratio, y - (y - camera.y) * ratio);
+}
+
+function position(event) {
+  const bounds = viewport.getBoundingClientRect();
+  return [event.clientX - bounds.left, event.clientY - bounds.top];
+}
+
+function imagePoint([x, y], edge = false) {
+  const inset = edge ? 0 : 1;
+  return [
+    clamp(Math.round((x - camera.x) / camera.scale), 0, record.width - inset),
+    clamp(Math.round((y - camera.y) / camera.scale), 0, record.height - inset),
+  ];
+}
+
+function regionBetween(start, end) {
+  const [x0, y0] = start, [x1, y1] = end;
+  return [Math.min(x0, x1), Math.min(y0, y1), Math.max(x0, x1), Math.max(y0, y1)];
+}
+
+function setRegionMode(enabled) {
+  drawingRegion = enabled;
+  $('drawRegion').setAttribute('aria-pressed', enabled);
+  viewport.classList.toggle('drawing', enabled);
+  $('gestureHint').textContent = isBatch()
+    ? 'Elegí una marca para ampliarla · Rueda para ampliar · Arrastrá para mover la foto'
+    : isSynthetic()
+    ? 'Clic o arrastrá para pintar · Rueda para ampliar · Espacio + arrastrar para mover la foto · Enter para guardar y avanzar'
+    : enabled
+    ? 'Arrastrá para dibujar una zona dudosa · Espacio + arrastrar para mover la foto · C o Esc para volver a marcar centros'
+    : 'Rueda para ampliar · Arrastrá para mover la foto · Clic para marcar · Supr para borrar';
+}
+
+function toggleRegionMode() {
+  if (!ready || busy || !regionTools() || isSynthetic()) return;
+  cancelGesture();
+  setRegionMode(!drawingRegion);
+  viewport.focus({preventScroll: true});
+}
+
+function updateCursor() {
+  viewport.classList.toggle('pan-ready', spaceHeld);
+  viewport.classList.toggle('panning', gesture?.type === 'pan');
+}
+
+function cancelGesture() {
+  if (!gesture) return;
+  const {pointerId, type} = gesture;
+  gesture = null;
+  if (viewport.hasPointerCapture(pointerId)) viewport.releasePointerCapture(pointerId);
+  if (type === 'point') drawMarkers();
+  if (type === 'region') drawRegions();
+  if (type === 'brush') $('brushGuide').replaceChildren();
+  updateCursor();
+}
+
+function previewPoint() {
+  const [x, y] = centers()[gesture.point];
+  const [nextX, nextY] = gesture.preview;
+  $('annotations').children[gesture.point].setAttribute('transform', `translate(${nextX - x} ${nextY - y})`);
+  positionDeleteButton();
+}
+
+function extendBrush(position, finish = false) {
+  const [x, y] = position;
+  if (x < camera.x || y < camera.y || x >= camera.x + record.width * camera.scale ||
+      y >= camera.y + record.height * camera.scale) return;
+  const {stroke} = gesture;
+  const point = imagePoint(position), last = stroke.points.at(-1);
+  if (last && Math.hypot(point[0] - last[0], point[1] - last[1]) < (finish ? 1 : Math.max(1, stroke.width / 16))) return;
+  if (stroke.points.length >= maxStrokePoints) stroke.points = stroke.points.filter((_, i) => i % 2 === 0);
+  stroke.points.push(point);
+  const [startX, startY] = stroke.points[0];
+  $('brushGuide').replaceChildren(svg('path', {
+    d: `M ${startX} ${startY} L ${startX + .01} ${startY} ${stroke.points.map(p => `L ${p.join(' ')}`).join(' ')}`,
+    fill: 'none', stroke: '#ffd09a', 'stroke-width': stroke.width, 'stroke-linejoin': 'round',
+    'stroke-linecap': 'round', 'stroke-opacity': .42,
+  }));
+}
+
+viewport.addEventListener('wheel', event => {
+  if (!ready || busy || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  if (gesture) return;
+  const delta = event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? viewport.clientHeight : 1);
+  zoomAt(camera.scale * Math.exp(-clamp(delta, -120, 120) * 0.0025), ...position(event));
+}, {passive: false});
+
+viewport.addEventListener('pointerdown', event => {
+  if (!ready || busy || gesture || !event.isPrimary || event.target === deleteButton) return;
+  const pan = event.button === 1 || ((spaceHeld || isBatch()) && event.button === 0);
+  const onImage = canvas.contains(event.target);
+  if (!pan && (event.button !== 0 || ((drawingRegion || isSynthetic()) && !onImage))) return;
+  if (!pan && isSynthetic() && (syntheticDrafts.get(index)?.parts.length ?? 0) >= maxStrokes) {
+    message(`La variante admite hasta ${maxStrokes} trazos. Guardala para empezar otra.`, true);
+    return;
+  }
+  event.preventDefault();
+  viewport.focus({preventScroll: true});
+  const [x, y] = position(event);
+  const point = event.target.closest('[data-point]');
+  gesture = {
+    pointerId: event.pointerId, x, y, cameraX: camera.x, cameraY: camera.y,
+    type: pan ? 'pan' : isSynthetic() ? 'brush' : drawingRegion ? 'region' : point ? 'point' : 'surface',
+  };
+  if (gesture.type === 'surface') {
+    const region = event.target.closest('[data-region]');
+    gesture.region = !event.shiftKey && region ? Number(region.dataset.region) : null;
+    gesture.onImage = onImage;
+  }
+  if (gesture.type === 'point') {
+    const i = Number(point.dataset.point);
+    gesture.point = i;
+    gesture.grabX = (x - camera.x) / camera.scale - centers()[i][0];
+    gesture.grabY = (y - camera.y) / camera.scale - centers()[i][1];
+    selectAnnotation({kind: 'point', index: i});
+  }
+  if (gesture.type === 'region') gesture.start = imagePoint([x, y], true);
+  if (gesture.type === 'brush') {
+    gesture.stroke = {
+      kind: $('brushKind').value, width: Number($('brushWidth').value), intensity: Number($('brushIntensity').value),
+      seed: crypto.getRandomValues(new Uint32Array(1))[0], points: [],
+    };
+    if ($('brushColor').value) gesture.stroke.color = $('brushColor').value;
+    extendBrush([x, y]);
+  }
+  viewport.setPointerCapture(event.pointerId);
+  updateCursor();
 });
-$('undo').onclick=undo;$('zoom').oninput=scale;$('fit').onclick=fit;
-$('heatmapToggle').onclick=toggleHeatmap;
-$('save').onclick=()=>{if(record)mark();flush().catch(e=>message(e.message,true))};
-$('done').onclick=async()=>{
- if(!record||!ready)return;
- try{if(inRound(rows[index])||isReviewed(rows[index]))record.rechecked=true;$('status').value='reviewed';mark();await flush();
-  const m=indices();
-  const next=m.find(i=>imageOrder(i)>imageOrder(index)&&needsWork(rows[i]))??m.find(i=>needsWork(rows[i]));
-  if(next!==undefined)await go(next);else message('No quedan imágenes pendientes ni sin repasar en este filtro.');
- }catch(e){message(e.message,true)}
+
+viewport.addEventListener('pointermove', event => {
+  if (gesture?.pointerId !== event.pointerId) return;
+  const [x, y] = position(event);
+  const dx = x - gesture.x, dy = y - gesture.y;
+  gesture.moved ||= Math.hypot(dx, dy) > 3;
+  if (gesture.type === 'surface' && gesture.moved) {
+    gesture.type = 'pan';
+    updateCursor();
+  }
+  if (gesture.type === 'pan') {
+    fitted = false;
+    setCamera(camera.scale, gesture.cameraX + dx, gesture.cameraY + dy);
+  } else if (gesture.type === 'point' && gesture.moved) {
+    gesture.preview = imagePoint([x - gesture.grabX * camera.scale, y - gesture.grabY * camera.scale]);
+    previewPoint();
+  } else if (gesture.type === 'region') {
+    gesture.preview = regionBetween(gesture.start, imagePoint([x, y], true));
+    drawRegions();
+  } else if (gesture.type === 'brush') extendBrush([x, y]);
+});
+
+viewport.addEventListener('pointerup', event => {
+  if (gesture?.pointerId !== event.pointerId) return;
+  if (gesture.type === 'brush') {
+    extendBrush(position(event), true);
+    const {stroke} = gesture;
+    cancelGesture();
+    previewBrush(stroke);
+    return;
+  }
+  const {type, point, preview, start, region, onImage} = gesture;
+  cancelGesture();
+  if (type === 'region') {
+    const box = regionBetween(start, imagePoint(position(event), true));
+    if (box[2] - box[0] >= 3 && box[3] - box[1] >= 3) addRegion(box);
+    return;
+  }
+  if (type === 'pan' || (type === 'point' && !preview)) return;
+  if (type === 'surface') {
+    if (region !== null) {
+      selectAnnotation({kind: 'region', index: region});
+      return;
+    }
+    if (!onImage) return;
+  }
+  const [x, y] = preview ?? imagePoint(position(event));
+  if (centers().some(([px, py]) => x === px && y === py)) return;
+  remember();
+  if (type === 'point') centers()[point].splice(0, 2, x, y);
+  else {
+    selection = {kind: 'point', index: centers().length};
+    centers().push([x, y, $('pointType').value]);
+  }
+  pointsChanged();
+});
+for (const event of ['pointercancel', 'lostpointercapture']) {
+  viewport.addEventListener(event, e => { if (gesture?.pointerId === e.pointerId) cancelGesture(); });
+}
+
+new ResizeObserver(() => {
+  if (!ready) return;
+  cancelGesture();
+  if (fitted) fit();
+  else setCamera(camera.scale, camera.x, camera.y);
+}).observe(viewport);
+
+function toggleReferences() {
+  if (!ready || busy || !fixedReviewer || isSynthetic()) return;
+  showReferences = !showReferences;
+  drawMarkers();
+}
+
+function addRegion(box) {
+  if (editableRegions.some(region => region.box.every((value, i) => value === box[i]))) return;
+  remember();
+  selection = {kind: 'region', index: editableRegions.length};
+  editableRegions.push({box, ai: false});
+  pointsChanged();
+}
+
+function toggleHeatmap() {
+  if (!ready || busy || !heatmapAvailable || isSynthetic()) return;
+  showHeatmap = !showHeatmap;
+  updateHeatmap();
+}
+
+document.addEventListener('keydown', event => {
+  if (mode === 'synthetic' && event.key === 'Enter' && !event.isComposing &&
+      !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+      (event.target.closest('#saveVariant, #brushWidth, #brushIntensity') ||
+        !event.target.closest('input,textarea,select,[contenteditable],button,summary,a'))) {
+    event.preventDefault();
+    if (!event.repeat) saveVariant(true);
+    return;
+  }
+  if (event.target.closest('input,textarea,select,[contenteditable]')) return;
+  const key = event.key.toLowerCase();
+  if ((event.ctrlKey || event.metaKey) && key === 'z' && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    undo();
+    return;
+  }
+  if (busy || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
+  if (event.code === 'Space' && ready && !event.target.closest('button,summary,a')) {
+    event.preventDefault();
+    spaceHeld = true;
+    updateCursor();
+    return;
+  }
+  if (event.repeat) return;
+  const commands = {
+    c: toggleRegionMode,
+    r: toggleReferences,
+    h: toggleHeatmap,
+    f: fit,
+    arrowleft: () => go(neighbor(indices(), -1)),
+    arrowright: () => go(neighbor(indices(), 1)),
+    backspace: () => removeAnnotation(),
+    delete: () => removeAnnotation(),
+    escape: () => { cancelGesture(); setRegionMode(false); if (ready) selectAnnotation(null); },
+  };
+  const command = key === 'enter' && !event.target.closest('button,summary,a') ? done : commands[key];
+  if (command) {
+    event.preventDefault();
+    command();
+  }
+});
+
+document.addEventListener('keyup', event => {
+  if (event.code !== 'Space') return;
+  spaceHeld = false;
+  updateCursor();
+});
+window.addEventListener('blur', () => {
+  spaceHeld = false;
+  cancelGesture();
+  updateCursor();
+});
+window.addEventListener('beforeunload', event => {
+  if (dirty || [...syntheticDrafts.values()].some(draft => draftChanged(draft, draft.saved?.version))) {
+    event.preventDefault(); event.returnValue = '';
+  }
+});
+
+zoom.oninput = () => zoomAt(Number(zoom.value) / 100, viewport.clientWidth / 2, viewport.clientHeight / 2);
+$('fit').onclick = fit;
+$('undo').onclick = undo;
+deleteButton.onclick = () => { removeAnnotation(); viewport.focus({preventScroll: true}); };
+$('referenceToggle').onclick = toggleReferences;
+$('comparisonToggle').onclick = () => {
+  showAICenters = !showAICenters;
+  if (!showAICenters && selection?.kind === 'point' && isAIMark(selection)) selectAnnotation(null);
+  else drawMarkers();
 };
-function clearImage(){undoHistory=[];ready=false;updateUndo();resetHeatmap();record=null;index=-1;selected=-1;$('photo').removeAttribute('href');$('annotations').replaceChildren();$('points').replaceChildren();$('filename').textContent='';$('status').value='pending';$('note').value='';populate()}
-$('reviewer').onchange=async()=>{
- const nextReviewer=$('reviewer').value;$('reviewer').disabled=true;
- try{await flush();activeReviewer=nextReviewer;localStorage.setItem('tower-center-reviewer',activeReviewer);$('tower').value='';$('filter').value='';clearImage();progress();const m=indices();if(m.length)await go(firstToDo(m));else message('Seleccioná un reviewer para abrir su lote.')}
- catch(e){$('reviewer').value=activeReviewer;message(e.message,true)}finally{$('reviewer').disabled=false}
+$('comparisonRegionsToggle').onclick = () => {
+  showAIRegions = !showAIRegions;
+  if (!showAIRegions && selection?.kind === 'region' && isAIMark(selection)) selectAnnotation(null);
+  else drawMarkers();
 };
-$('status').onchange=mark;$('note').oninput=mark;
-$('images').onchange=()=>go(Number($('images').value));
-$('prev').onclick=()=>{const a=indices();go(a[a.indexOf(index)-1]??index)};
-$('next').onclick=()=>{const a=indices();go(a[a.indexOf(index)+1]??index)};
-for(const id of ['tower','filter'])$(id).onchange=async()=>{try{await flush();const m=indices();populate();if(m.length)go(m.includes(index)?index:m[0]);else{clearImage();message('No hay imágenes con este filtro.')}}catch(e){message(e.message,true)}};
-window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue=''}});
-(async()=>{try{rows=await request('/api/records');$('reviewer').disabled=false;for(const t of [...new Set(rows.filter(x=>x.assigned_reviewer).map(x=>x.record.tower_id))].sort()){const o=document.createElement('option');o.value=t;o.textContent=t;$('tower').append(o)}progress();const m=indices();populate();if(m.length)await go(firstToDo(m));else message('Seleccioná Cata, Patru o Mathi para abrir su lote.')}catch(e){message(e.message,true)}})();
+$('drawRegion').onclick = toggleRegionMode;
+$('comparisonItem').onchange = () => {
+  if (busy) return;
+  const [kind, value] = $('comparisonItem').value.split(':');
+  if (!kind) return selectAnnotation(null);
+  const index = Number(value);
+  selectAnnotation({kind, index});
+  focusMark(kind === 'point' ? centers()[index].slice(0, 2) : editableRegions[index].box);
+  viewport.focus({preventScroll: true});
+};
+$('changePointType').onclick = () => {
+  const selected = selectedPoint();
+  if (!ready || busy || selected < 0) return;
+  cancelGesture();
+  remember();
+  const point = centers()[selected];
+  point[2] = point[2] === 'center' ? 'ignore' : 'center';
+  pointsChanged();
+};
+$('heatmapToggle').onclick = toggleHeatmap;
+$('save').onclick = () => {
+  flush().catch(error => message(error.message, true));
+};
+$('done').onclick = done;
+$('status').onchange = mark;
+$('note').oninput = mark;
+$('prev').onclick = () => go(neighbor(indices(), -1));
+$('next').onclick = () => go(neighbor(indices(), 1));
+$('images').onchange = () => go(Number($('images').value));
+
+$('mode').onchange = () => {
+  const nextMode = $('mode').value;
+  navigate(async () => {
+    try { await flush(); } catch (error) { $('mode').value = mode; throw error; }
+    applyMode(nextMode);
+    progress();
+    const list = indices();
+    const current = list.includes(index) ? index : undefined;
+    await openImage(isBatch() ? (lastBatchImage(list) ?? current ?? list[0])
+      : (current ?? (isSynthetic() ? list[0] : firstToDo(list))));
+  });
+};
+
+for (const id of ['syntheticBatch', 'syntheticSplit', 'syntheticTower']) {
+  $(id).onchange = () => navigate(async () => {
+    updateSyntheticFilters();
+    progress();
+    const list = indices();
+    if (!list.includes(index) || !ready) await openImage(list[0]);
+  });
+}
+
+$('brushKind').onchange = () => {
+  $('brushWidth').value = brushes.find(brush => brush.kind === $('brushKind').value).width;
+  $('brushWidth').oninput();
+};
+$('brushWidth').oninput = () => { $('brushWidthValue').value = `${$('brushWidth').value} px`; };
+$('brushIntensity').oninput = () => { $('brushIntensityValue').value = `${$('brushIntensity').value}%`; };
+$('variantLabels').onclick = () => {
+  const hidden = viewport.classList.toggle('hide-labels');
+  $('variantLabels').setAttribute('aria-pressed', !hidden);
+};
+$('saveVariant').onclick = () => saveVariant();
+$('newVariant').onclick = () => {
+  syntheticDrafts.delete(index);
+  renderPatches();
+  updateSyntheticControls();
+  message('Pintá sobre el recubrimiento');
+};
+
+$('reviewer').onchange = () => {
+  const reviewer = $('reviewer').value;
+  navigate(async () => {
+    try { await flush(); } catch (error) { $('reviewer').value = activeReviewer; throw error; }
+    activeReviewer = reviewer;
+    localStorage.setItem('tower-center-reviewer', reviewer);
+    $('tower').value = '';
+    $('filter').value = '';
+    populateTowers();
+    progress();
+    await openImage(firstToDo(indices()));
+  });
+};
+
+for (const id of filters) {
+  $(id).onchange = () => navigate(async () => {
+    await flush();
+    if (id === 'split') { populateTowers(); progress(); }
+    const list = indices();
+    if (!list.includes(index) || !ready) await openImage(firstToDo(list));
+  });
+}
+
+(async () => {
+  updateControls();
+  try {
+    const [session, entries] = await Promise.all([request('/api/session'), request('/api/records')]);
+    if (session.reviewer && entries.length && !Array.isArray(entries[0].reference_centers)) {
+      throw Error('Reiniciá el servidor del etiquetador para cargar las referencias.');
+    }
+    rows = entries;
+    brushes = session.brushes ?? [];
+    maxStrokes = session.max_strokes;
+    maxStrokePoints = session.max_stroke_points;
+    $('brushKind').replaceChildren(...brushes.map(({kind, label}) => new Option(label, kind)));
+    if (brushes.length) $('brushKind').onchange();
+    const colors = session.brush_colors ?? [];
+    $('brushColor').replaceChildren(...colors.map(({color, label}) => new Option(label, color)));
+    $('brushColor').value = 'gray';
+    $('brushColorPicker').hidden = !colors.length;
+    $('brushIntensity').oninput();
+    fixedReviewer = session.reviewer;
+    heatmapAvailable = session.heatmap;
+    if (fixedReviewer) {
+      activeReviewer = $('reviewer').value = fixedReviewer;
+      const options = new URLSearchParams(location.search);
+      const split = options.get('split');
+      $('split').value = ['train', 'val', 'test'].includes(split) ? split
+        : session.comparison ? 'train' : 'test';
+      showHeatmap = heatmapAvailable && options.get('heatmap') === '1';
+      $('filter').querySelector('[value="unchecked"]').hidden = true;
+      $('referenceToggle').hidden = false;
+    }
+    const batchOption = $('mode').querySelector('[value="scratch-batch"]');
+    batchOption.hidden = !rows.some(entry => entry.scratch_batch && entry.synthetic_batch);
+    if (!batchOption.hidden && new URLSearchParams(location.search).get('mode') === 'scratch-batch') {
+      $('mode').value = 'scratch-batch';
+      applyMode('scratch-batch');
+    }
+    $('heatmapToggle').hidden = !heatmapAvailable;
+    populateTowers();
+    progress();
+    const list = indices();
+    if (isBatch()) {
+      const url = new URL(location.href);
+      const requested = list.find(i => rows[i].record.file_name === url.searchParams.get('image'));
+      await openImage(requested ?? lastBatchImage(list) ?? list[0]);
+      if (requested !== undefined) {
+        url.searchParams.delete('image');
+        history.replaceState(history.state, '', url);
+      }
+    } else await openImage(firstToDo(list));
+  } catch (error) {
+    message(error.message, true);
+  } finally {
+    busy = false;
+    updateControls();
+    populate();
+  }
+})();
 }
 </script>
 </html>
