@@ -141,7 +141,7 @@ def main():
     )
     directory = args.output or folder / "synthetic_brush" / synthetic.BATCH_FOLDER
     existing = {synthetic.batch_key(row) for row in synthetic.batch_rows(directory)}
-    reviewed = [row for row in store.read() if row["status"] == "reviewed"]
+    reviewed = [row for row in store.read_visible() if row["status"] == "reviewed"]
     errors = []
     for position, row in enumerate(reviewed, 1):
         if image_key(row) in existing:

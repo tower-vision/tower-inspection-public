@@ -88,6 +88,77 @@ def stroke_path(points):
     return lengths[-1], at
 
 
+def _scratch_mask(draw, length, at, origin, width, rng):
+    """Una estría sigue la dirección del arrastre y pierde presión en sus extremos."""
+    count = max(2, math.ceil(length / max(1.0, width * 0.10)) + 1)
+    distance = np.linspace(0, length, count)
+    axis = np.array([at(d) for d in distance]) - origin
+    tangent = np.gradient(axis, axis=0)
+    norm = np.maximum(0.01, np.linalg.norm(tangent, axis=1))
+    normal = np.column_stack((-tangent[:, 1], tangent[:, 0])) / norm[:, None]
+    if length < 1:
+        x, y = axis[0]
+        radius = max(1, width * rng.uniform(0.12, 0.24))
+        draw.ellipse(
+            (x - radius, y - radius * 0.65, x + radius, y + radius * 0.65), fill=255
+        )
+        return
+
+    def profile(spacing, low, high):
+        n = max(2, math.ceil(length / spacing) + 1)
+        return np.interp(
+            distance,
+            np.linspace(0, length, n),
+            [rng.uniform(low, high) for _ in range(n)],
+        )
+
+    ends = np.minimum(
+        distance / rng.uniform(0.12, 0.38),
+        (length - distance) / rng.uniform(0.12, 0.38),
+    )
+    taper = 0.09 + 0.91 * np.minimum(ends / length, 1) ** 0.72
+    pressure = profile(width * 0.9, 0.48, 1.25) * taper
+    breadth = width * rng.uniform(0.12, 0.25) * pressure
+    center = axis + normal * (breadth * profile(width * 0.55, -0.35, 0.35))[:, None]
+
+    def ribbon(path, left, right, fill):
+        outline = np.vstack(
+            (path + normal * left[:, None], (path - normal * right[:, None])[::-1])
+        )
+        draw.polygon([tuple(p) for p in outline], fill=fill)
+
+    # Una arista arrastra fragmentos de pintura junto a la estría principal.
+    if length > width * 1.5:
+        side = rng.choice((-1, 1))
+        strand = center + normal * (side * (breadth + width * 0.07))[:, None]
+        strand_width = width * 0.065 * taper * profile(width * 0.65, -0.8, 1.2)
+        start = 0
+        for end in range(count + 1):
+            if end < count and strand_width[end] > 0.35:
+                continue
+            if end - start >= 2:
+                section = slice(start, end)
+                offset = normal[section] * strand_width[section, None]
+                outline = np.vstack(
+                    (strand[section] + offset, (strand[section] - offset)[::-1])
+                )
+                draw.polygon([tuple(p) for p in outline], fill=rng.randint(95, 190))
+            start = end + 1
+
+    ribbon(
+        center,
+        breadth * profile(width * 0.19, 0.55, 1.22),
+        breadth * profile(width * 0.21, 0.55, 1.22),
+        255,
+    )
+
+
+def _texture_field(size, spacing, grain):
+    grid = (max(2, math.ceil(size[1] / spacing)), max(2, math.ceil(size[0] / spacing)))
+    values = grain.integers(0, 256, grid, dtype=np.uint8)
+    return np.asarray(Image.fromarray(values).resize(size, Image.Resampling.BICUBIC))
+
+
 def render_stroke(source, stroke):
     """Devuelve un parche RGBA, su origen y uno o dos centros sobre el daño visible."""
     kind, width, intensity, seed, points = (
@@ -122,24 +193,26 @@ def render_stroke(source, stroke):
             )
         draw.polygon(ring, fill=255)
 
-    spacing = {"chip": 0.26, "scratch": 0.24, "pitting": 0.77}[kind]
-    steps = math.ceil(length / max(2, spacing * width))
-    samples = [at(length * i / max(1, steps)) for i in range(steps + 1)]
-    if kind == "scratch" and len(samples) > 1:
-        line = [(x - left, y - top) for x, y in points]
-        draw.line(line, fill=255, width=max(1, round(width * 0.27)), joint="curve")
-    for x, y in samples:
-        if kind == "chip":
-            flake(x, y, width * rng.uniform(0.27, 0.47), rng.uniform(0.65, 1.12))
-        elif kind == "scratch":
-            flake(x, y, width * rng.uniform(0.13, 0.28))
-        else:
-            flake(x, y, max(1, width * rng.uniform(0.08, 0.16)))
-        for _ in range({"chip": 2, "scratch": 1, "pitting": 7}[kind]):
-            angle = rng.uniform(0, math.tau)
-            offset = width * rng.uniform(0.13, 0.49)
-            radius = max(0.55, width * rng.uniform(0.025, 0.085))
-            flake(x + offset * math.cos(angle), y + offset * math.sin(angle), radius)
+    if kind == "scratch":
+        _scratch_mask(draw, length, at, (left, top), width, rng)
+    else:
+        spacing = width * (0.29 if kind == "chip" else 0.68)
+        steps = math.ceil(length / max(2, spacing))
+        for i in range(steps + 1):
+            x, y = at(length * i / max(1, steps))
+            if kind == "chip":
+                flake(x, y, width * rng.uniform(0.19, 0.48), rng.uniform(0.59, 1.15))
+                fragments = rng.randint(1, 4)
+            else:
+                flake(x, y, max(1, width * rng.uniform(0.06, 0.16)))
+                fragments = rng.randint(3, 10)
+            for _ in range(fragments):
+                angle = rng.uniform(0, math.tau)
+                offset = width * rng.uniform(0.10, 0.47)
+                radius = max(0.55, width * rng.uniform(0.025, 0.095))
+                flake(
+                    x + offset * math.cos(angle), y + offset * math.sin(angle), radius
+                )
 
     x0, y0, x1, y1 = mask.getbbox()
     box = (
@@ -150,32 +223,38 @@ def render_stroke(source, stroke):
     )
     mask = mask.crop(box)
     left, top = left + box[0], top + box[1]
-    binary = np.asarray(mask)
-    soft = np.asarray(mask.filter(ImageFilter.GaussianBlur(0.57)))
+    photo = source.crop((left, top, left + mask.width, top + mask.height))
+    grayscale = photo.convert("L")
+    luminance = np.asarray(grayscale, dtype=np.float32)
+    ambient = np.asarray(
+        grayscale.filter(ImageFilter.GaussianBlur(2.0)), dtype=np.float32
+    )
+    detail = luminance - ambient
+    # La nitidez y el grano del recubrimiento siguen a la óptica de la foto.
+    texture = float(np.median(np.abs(detail)))
+    blur = float(np.clip(0.80 - 0.08 * texture, 0.45, 0.80))
+    soft = np.asarray(mask.filter(ImageFilter.GaussianBlur(blur)))
     py, px = np.nonzero(soft)
-    fill = binary[py, px] > 0
     grain = np.random.default_rng(seed)
-    scale = max(3, width // 5)
-    noise_grid = grain.integers(
-        0, 256, (mask.height // scale + 2, mask.width // scale + 2), dtype=np.uint8
-    )
-    noise = np.asarray(
-        Image.fromarray(noise_grid).resize(mask.size, Image.Resampling.BILINEAR)
-    )
-    tonal = (noise[py, px].astype(np.float32) - 128) * 0.25
-    tonal += np.clip(grain.normal(0, 8, size=len(px)), -24, 24)
-    original = np.asarray(
-        source.crop((left, top, left + mask.width, top + mask.height))
-    )[py, px]
-    light = original.max(axis=1).astype(np.float32)
-    shading = np.clip((light - np.median(light)) * 0.53, -45, 55)
-    shading += np.clip((np.median(light) - 160) * 0.28, -34, 24)
-    # El recubrimiento roto deja un borde claro y el sustrato conserva la iluminación local.
-    rim = np.clip(0.87 - (soft[py, px].astype(np.float32) / 255), 0, 0.45)
+    wear = _texture_field(mask.size, max(3, width * 0.41), grain)[py, px] / 255.0
+    pores = _texture_field(mask.size, max(2, width * 0.14), grain)[py, px] / 255.0
+    original = np.asarray(photo)[py, px].astype(np.float32)
+    light = ambient[py, px]
+    local = np.median(light)
+    shading = np.clip((light - local) * 0.65 + (local - 145) * 0.35, -62, 46)
+    grain_level = min(4.0, 1.0 + 0.65 * texture)
+    tonal = (wear - 0.5) * 28 + (pores - 0.5) * 16 + detail[py, px] * 0.72
+    tonal += grain.normal(0, grain_level, len(px))
+    # Relieve direccional leve en el límite del sustrato y la pintura.
+    upper = soft[np.maximum(0, py - 1), px].astype(np.float32)
+    lower = soft[np.minimum(mask.height - 1, py + 1), px].astype(np.float32)
+    relief = (lower - upper) / 255 * {"scratch": 7, "chip": 14, "pitting": -10}[kind]
     base_color = BRUSH_COLORS[stroke.get("color", "gray")][1] or PRESETS[kind]["color"]
-    material = np.asarray(base_color) + (tonal + shading + rim * 125)[:, None]
-    color = np.where(fill[:, None], material, original * 0.8 + 34)
-    alpha = soft[py, px] * (intensity / 100) * np.clip(0.91 + tonal * 0.004, 0.68, 1)
+    color = np.asarray(base_color) + (tonal + shading + relief)[:, None]
+    color += (original - light[:, None]) * 0.08
+    # Las zonas menos erosionadas dejan ver parte de la pintura entre el metal.
+    coverage = np.clip(0.19 + wear * 0.77 + pores * 0.40, 0.24, 1)
+    alpha = soft[py, px] * (intensity / 100) * coverage
 
     rgba = np.zeros((mask.height, mask.width, 4), dtype=np.uint8)
     rgba[py, px, :3] = np.clip(color, 0, 255).astype(np.uint8)
@@ -204,7 +283,9 @@ MANIFEST_NAME = "metadata_center.jsonl"
 
 
 def _variant_name(original, strokes):
-    identity = storage.version({"base": storage.version(original), "strokes": strokes})
+    identity = storage.version(
+        {"renderer": 2, "base": storage.version(original), "strokes": strokes}
+    )
     return f"images/{identity[:24]}.png"
 
 
@@ -338,7 +419,7 @@ def remove_batch_stroke(directory, image_path, original, version, index):
         row = rows[position]
         strokes = row["strokes"]
         if type(index) is not int or not 0 <= index < len(strokes):
-            raise ValueError("Raspón inválido.")
+            raise ValueError("Marca de deterioro inválida.")
         remaining = strokes[:index] + strokes[index + 1 :]
         if remaining:
             rows[position] = _batch_row(directory, image_path, original, remaining)

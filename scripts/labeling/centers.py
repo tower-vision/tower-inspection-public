@@ -34,7 +34,7 @@ DEFAULT_COMPARISONS = (
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from config.dataset import EXCLUDED_TOWERS
+from config.dataset import EXCLUDED_TOWERS, REVIEW_EXCLUDED_TOWERS
 from src.labeling.centers import storage, synthetic
 from src.utils.config import center_voting_checkpoint
 
@@ -120,6 +120,13 @@ def load_comparison(path, inventory):
 
 class CenterStore(storage.Store):
     """Almacén de puntos [x, y] y revisiones."""
+
+    @staticmethod
+    def visible_records(rows):
+        return [row for row in rows if row["tower_id"] not in REVIEW_EXCLUDED_TOWERS]
+
+    def read_visible(self):
+        return self.visible_records(self.read())
 
     def __init__(
         self,
@@ -293,6 +300,8 @@ class CenterStore(storage.Store):
             )
 
     def assigned_reviewer(self, record):
+        if record["tower_id"] in REVIEW_EXCLUDED_TOWERS:
+            return None
         if not self.fixed_reviewer and record["tower_id"] in EXCLUDED_TOWERS:
             return None
         if self.round_id is None:
@@ -345,10 +354,11 @@ class CenterStore(storage.Store):
         with storage.file_lock(self.lock_path):
             self.recover_transaction()
             rows = self.read_records()
+            visible = self.visible_records(rows)
             index = payload["index"]
-            if type(index) is not int or not 0 <= index < len(rows):
+            if type(index) is not int or not 0 <= index < len(visible):
                 raise ValueError("Imagen inválida.")
-            original = rows[index]
+            original = visible[index]
             if payload.get("version") != storage.version(original):
                 raise storage.ConflictError(
                     "Otra sesión modificó esta imagen. Recargá antes de continuar."
@@ -446,7 +456,7 @@ class CenterStore(storage.Store):
             else:
                 updated.pop("note", None)
             self.backup(rows)
-            rows[index] = updated
+            rows[rows.index(original)] = updated
             self.write_records(rows, references_only=bool(self.fixed_reviewer))
             return self.entry(updated)
 
@@ -504,7 +514,7 @@ def make_handler(store, weights=None):
                 elif url.path == "/api/heatmap":
                     self.serve_heatmap(url.query)
                 elif url.path == "/api/records":
-                    rows = store.read()
+                    rows = store.read_visible()
                     batch_keys = {synthetic.batch_key(row) for row in synthetic.batch_rows(batch_dir)}
                     self.respond(200, [
                         {**store.entry(r), "scratch_batch": image_key(r) in batch_keys}
@@ -524,7 +534,12 @@ def make_handler(store, weights=None):
                         self.respond(200, (batch_dir / row["file_name"]).read_bytes(), "image/png")
                     else:
                         self.respond(200, {"version": version, "marks": [
-                            {"width": stroke["width"], "intensity": stroke["intensity"], "centers": centers}
+                            {
+                                "label": synthetic.PRESETS[stroke["kind"]]["label"],
+                                "width": stroke["width"],
+                                "intensity": stroke["intensity"],
+                                "centers": centers,
+                            }
                             for stroke, centers in zip(row["strokes"], row["stroke_centers"], strict=True)
                         ]})
                 elif url.path == "/api/session":
@@ -548,7 +563,7 @@ def make_handler(store, weights=None):
                     )
                 elif url.path == "/api/image":
                     index = int(parse_qs(url.query)["index"][0])
-                    rows = store.read()
+                    rows = store.read_visible()
                     if not 0 <= index < len(rows):
                         raise ValueError("Imagen inválida.")
                     # Decode and re-encode: browser EXIF rotation cannot alter coordinates.
@@ -598,7 +613,7 @@ def make_handler(store, weights=None):
                 self.respond(400, {"error": str(error)})
 
         def synthetic_source(self, index):
-            rows = store.read()
+            rows = store.read_visible()
             if type(index) is not int or not 0 <= index < len(rows):
                 raise ValueError("Imagen inválida.")
             return rows[index]
@@ -639,7 +654,7 @@ def make_handler(store, weights=None):
         def serve_heatmap(self, query):
             try:
                 index = int(parse_qs(query)["index"][0])
-                rows = store.read()
+                rows = store.read_visible()
                 if not 0 <= index < len(rows):
                     raise ValueError("Imagen inválida.")
                 image_path = store.image_path(rows[index])
@@ -756,7 +771,7 @@ def main():
         )
     except (KeyError, TypeError, ValueError, OSError) as error:
         parser.error(str(error))
-    visible = sum(bool(store.assigned_reviewer(row)) for row in store.read())
+    visible = sum(bool(store.assigned_reviewer(row)) for row in store.read_visible())
     server = ThreadingHTTPServer(
         ("127.0.0.1", args.port), make_handler(store, args.weights)
     )

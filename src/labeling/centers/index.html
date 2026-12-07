@@ -92,7 +92,7 @@ body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenter
 </style>
 <header>
   <h1>Centros de despintura</h1>
-  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch" hidden>Lote de raspones</option></select></div>
+  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch" hidden>Lote de deterioros</option></select></div>
   <div class="row review-only"><label for="reviewer">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div>
   <span id="progress"></span>
 </header>
@@ -118,7 +118,7 @@ body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenter
     <label for="images">Imagen</label><select id="images" disabled></select>
     <p id="position"></p><p id="filename"></p>
     <section id="batchTools" class="batch-only">
-      <h2 id="batchTitle">Raspones del lote</h2>
+      <h2 id="batchTitle">Deterioros del lote</h2>
       <div id="batchMarks"></div>
     </section>
     <section id="syntheticTools" class="synthetic-only">
@@ -447,17 +447,17 @@ function applyMode(nextMode) {
 
 function renderBatchMarks() {
   const marks = batchVariant?.marks ?? [];
-  $('batchTitle').textContent = `Raspones del lote (${marks.length})`;
-  $('batchMarks').replaceChildren(...marks.map(({width, intensity, centers}, i) => {
+  $('batchTitle').textContent = `Deterioros del lote (${marks.length})`;
+  $('batchMarks').replaceChildren(...marks.map(({label = 'Raspón lineal', width, intensity, centers}, i) => {
     const row = document.createElement('div');
     row.className = 'point';
     const focus = document.createElement('button');
-    focus.textContent = `${i + 1} · ${width} px · ${intensity}%`;
-    focus.setAttribute('aria-label', `Ver raspón ${i + 1}, ${width} píxeles, intensidad ${intensity}%`);
+    focus.textContent = `${i + 1} · ${label} · ${width} px · ${intensity}%`;
+    focus.setAttribute('aria-label', `Ver marca ${i + 1}, ${label}, ${width} píxeles, intensidad ${intensity}%`);
     focus.onclick = () => focusMark(centers.length === 1 ? centers[0] : regionBetween(...centers));
     const remove = document.createElement('button');
     remove.textContent = 'Quitar';
-    remove.setAttribute('aria-label', `Quitar raspón ${i + 1}`);
+    remove.setAttribute('aria-label', `Quitar marca ${i + 1}, ${label}`);
     remove.onclick = () => removeBatchStroke(i);
     row.append(focus, remove);
     return row;
@@ -469,7 +469,7 @@ function removeBatchStroke(strokeIndex) {
   const next = neighbor(list, 1) ?? neighbor(list, -1);
   const previousCamera = camera, wasFitted = fitted;
   return navigate(async () => {
-    message('Quitando raspón…');
+    message('Quitando marca…');
     const {remaining} = await postSynthetic('batch/remove', {
       batch_version: batchVariant.version, stroke_index: strokeIndex,
     });
@@ -477,13 +477,13 @@ function removeBatchStroke(strokeIndex) {
       await openImage(current);
       fitted = wasFitted;
       if (!fitted) setCamera(previousCamera.scale, previousCamera.x, previousCamera.y);
-      message('Raspón quitado y variante guardada');
+      message('Marca quitada y variante guardada');
     } else {
       rows[current].scratch_batch = false;
       updateSyntheticFilters();
       progress();
       await openImage(next);
-      message('Se quitó la variante del lote al borrar su último raspón');
+      message('Se quitó la variante del lote al borrar su última marca');
     }
   });
 }
@@ -1052,7 +1052,7 @@ function setRegionMode(enabled) {
   $('drawRegion').setAttribute('aria-pressed', enabled);
   viewport.classList.toggle('drawing', enabled);
   $('gestureHint').textContent = isBatch()
-    ? 'Elegí un raspón para ampliarlo · Rueda para ampliar · Arrastrá para mover la foto'
+    ? 'Elegí una marca para ampliarla · Rueda para ampliar · Arrastrá para mover la foto'
     : isSynthetic()
     ? 'Clic o arrastrá para pintar · Rueda para ampliar · Espacio + arrastrar para mover la foto · Enter para guardar y avanzar'
     : enabled

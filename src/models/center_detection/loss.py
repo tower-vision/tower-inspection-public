@@ -31,9 +31,14 @@ class CenterVotingLoss(nn.Module):
 
         negative = valid & ~positive
         positive_count = positive.sum().clamp_min(1)
-        score_loss = (errors * positive).sum() / positive_count
-        score_loss += (errors * negative).sum() / negative.sum().clamp_min(1)
+        negative_count = negative.sum().clamp_min(1)
+        positive_score_loss = (errors * positive).sum() / positive_count
+        negative_score_loss = (errors * negative).sum() / negative_count
+        score_loss = positive_score_loss + negative_score_loss
 
         regression = F.smooth_l1_loss(offsets, targets, reduction="none")
-        offset_loss = (regression * positive[:, None]).sum()
-        return score_loss + self.offset_weight * offset_loss / (2 * positive_count)
+        offset_loss_sum = (regression * positive[:, None]).sum()
+        # Cada celda positiva aporta dos coordenadas (x, y).
+        offset_count = 2 * positive_count
+
+        return score_loss + self.offset_weight * offset_loss_sum / offset_count
