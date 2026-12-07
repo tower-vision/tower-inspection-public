@@ -394,6 +394,7 @@ class FusionContext:
         from src.fusion import geometry as fg
 
         self.fg = fg
+        self.scene = scene
         self.model = scene.model
         self.frame = scene.frame
         self.images = scene.images
@@ -453,6 +454,51 @@ def export_cloud(path: Path, scene) -> int:
     return len(P)
 
 
+RAY_RADIUS_PX = 15       # como fusion.pipeline.lift (escalado con el foco)
+RAY_MIN_POINTS = 5       # como geometry.locate_points_dense
+RAY_BAND = 0.03
+RAY_MAX = (16, 24, 40)   # puntos exportados: delante, grupo, detrás
+
+
+def ray_candidates(ctx: FusionContext, name: str, xy) -> dict:
+    """Los puntos de la nube que caen alrededor del centro, como los ve ``locate_points_dense``.
+
+    Separa el grupo elegido (el más cercano a la cámara con al menos 5 puntos dentro de
+    una banda de profundidad del 3 %) de los puntos sueltos de adelante y los de atrás.
+    Todo en el marco de la torre, submuestreado para dibujar.
+    """
+    fg, im = ctx.fg, ctx.images[name]
+    cam = ctx.model.cameras[im.camera_id]
+    R, t = fg.pose_cam_from_world(im)
+    with Image.open(ctx.index[name]) as photo:
+        p = fg.scale_xy_to_camera(np.asarray(xy, float), photo.size, cam)[0]
+    cloud = ctx.scene.cloud
+    Xc = cloud @ R.T + t
+    f, cx, cy = (float(v) for v in cam.params[:3])
+    radius = RAY_RADIUS_PX * ctx.scene.scale(name)
+    rough = (Xc[:, 2] > 1e-9) & (np.abs(f * Xc[:, 0] / np.maximum(Xc[:, 2], 1e-9) + cx - p[0]) < 4 * radius + 50)
+    idx = np.flatnonzero(rough)
+    uv = np.asarray(cam.img_from_cam(Xc[idx]), float).reshape(-1, 2)
+    near = idx[np.hypot(uv[:, 0] - p[0], uv[:, 1] - p[1]) <= radius]
+    order = near[np.argsort(Xc[near, 2])]
+    z = Xc[order, 2]
+    j = np.searchsorted(z, z * (1 + RAY_BAND), side="right")
+    enough = np.flatnonzero(j - np.arange(len(z)) >= RAY_MIN_POINTS)
+    if not len(enough):
+        return None
+    k = enough[0]
+    parts = dict(delante=order[:k], grupo=order[k:j[k]], detras=order[j[k]:])
+
+    def thin(ids, m):
+        ids = ids[np.linspace(0, len(ids) - 1, min(m, len(ids))).round().astype(int)] if len(ids) else ids
+        return np.round(fg.apply_frame(ctx.frame, cloud[ids]), 4).tolist()
+
+    out = {key: thin(ids, m) for (key, ids), m in zip(parts.items(), RAY_MAX)}
+    out["n"] = {key: int(len(ids)) for key, ids in parts.items()}
+    out["profundidad"] = round(float(np.median(z[k:j[k]])), 4)
+    return out
+
+
 def fusion_stage(name: str, folder: Path, ctx: FusionContext) -> dict:
     """Etapa 2D → 3D: un desprendimiento de esta foto y las otras fotos que lo detectaron.
 
@@ -490,9 +536,14 @@ def fusion_stage(name: str, folder: Path, ctx: FusionContext) -> dict:
             with Image.open(ctx.index[r.image]) as im:
                 im = im.convert("RGB"); im.thumbnail((FUS_THUMB, FUS_THUMB))
                 thumbs.append(im)
+        hit = ctx.fg.apply_frame(ctx.frame, np.array([[r.X, r.Y, r.Z]], float))[0]
         vistas.append(dict(nombre=r.image, px=[round(float(r.x), 1), round(float(r.y), 1)],
-                           conf=round(float(r.confidence), 3), **pose))
-    return dict(punto=[round(float(v), 4) for v in P], fotos=int(n_fotos), vistas=vistas, eps=FUS_EPS,
+                           conf=round(float(r.confidence), 3), impacto=[round(float(v), 4) for v in hit], **pose))
+    # El daño fusionado: el promedio de los impactos que caen a menos de EPS del propio.
+    near = ctx.ok.iloc[ctx.tree.query_ball_point(ctx.xyz[i], FUS_EPS)]
+    fused = ctx.fg.apply_frame(ctx.frame, near[["X", "Y", "Z"]].to_numpy().mean(0)[None])[0]
+    return dict(punto=[round(float(v), 4) for v in P], fusionado=[round(float(v), 4) for v in fused],
+                fotos=int(n_fotos), vistas=vistas, eps=FUS_EPS, rayo=ray_candidates(ctx, name, [own.x, own.y]),
                 atlas=save_atlas(thumbs, folder / "ronda.jpg", 4) if thumbs else None)
 
 

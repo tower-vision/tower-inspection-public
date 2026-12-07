@@ -19,25 +19,39 @@
   const VS_POINTS = `
     attribute vec3 a_q; attribute vec3 a_rgb; attribute vec3 a_photo; attribute float a_layer;
     uniform vec3 u_min, u_span, u_vox; uniform float u_mix, u_scale;
-    varying vec3 v_c;
+    uniform vec3 u_fa, u_fb; uniform vec2 u_fr; uniform float u_maxpt, u_sat;
+    uniform vec4 u_occ; uniform float u_margin;   // cono de la cámara al punto u_occ.xyz (en cámara), radio u_occ.w allí: se oculta lo que tapa                    // foco: segmento, radio y opacidad lejos de él
+    varying vec3 v_c; varying float v_a;
     ${PROJ}
     void main() {
       vec3 X = u_min + a_q * u_span;
+      vec3 ab = u_fb - u_fa;
+      float h = clamp(dot(X - u_fa, ab) / max(dot(ab, ab), 1e-9), 0.0, 1.0);
+      v_a = mix(1.0, u_fr.y, smoothstep(u_fr.x, 2.0 * u_fr.x, length(X - u_fa - h * ab)));
       gl_Position = project(X);
       float z = (u_view * vec4(X, 1.0)).z;
+      if (u_occ.w > 0.0) {
+        vec3 Xc = (u_view * vec4(X, 1.0)).xyz;
+        float L = length(u_occ.xyz), tt = dot(Xc, u_occ.xyz / L);
+        if (tt > 0.0 && tt < L - u_margin && length(Xc - tt * u_occ.xyz / L) < u_occ.w * tt / L) {
+          gl_Position = vec4(2.0, 2.0, 2.0, 1.0); gl_PointSize = 0.0; v_a = 0.0; v_c = vec3(0.0); return;
+        }
+      }
       float vox = a_layer < 0.5 ? u_vox.x : (a_layer < 1.5 ? u_vox.y : u_vox.z);
-      gl_PointSize = clamp(vox * u_k.x / max(z, 0.001) * u_scale, 1.0, 40.0);
+      gl_PointSize = clamp(vox * u_k.x / max(z, 0.001) * u_scale, 1.0, u_maxpt);
       v_c = mix(a_photo, a_rgb, u_mix);
+      float g = dot(v_c, vec3(0.299, 0.587, 0.114));
+      v_c = clamp(mix(vec3(g), v_c, u_sat) * (1.0 + 0.25 * (u_sat - 1.0)) - 0.1 * (u_sat - 1.0), 0.0, 1.0);   // más saturado y con más contraste
     }`;
   const FS_POINTS = `
     precision mediump float;
     uniform vec4 u_rect; uniform float u_alpha, u_h;
-    varying vec3 v_c;
+    varying vec3 v_c; varying float v_a;
     void main() {
       vec2 p = vec2(gl_FragCoord.x, u_h - gl_FragCoord.y);
       if (p.x < u_rect.x || p.y < u_rect.y || p.x > u_rect.z || p.y > u_rect.w) discard;
       if (length(gl_PointCoord - 0.5) > 0.5) discard;              // discos, no cuadrados
-      gl_FragColor = vec4(v_c, u_alpha);
+      gl_FragColor = vec4(v_c, u_alpha * v_a);
     }`;
   const VS_QUAD = `
     attribute vec3 a_pos; attribute vec2 a_uv;
@@ -285,6 +299,14 @@
         gl.uniform1f(L.u_alpha, opts.cloud); gl.uniform1f(L.u_h, H);
         const r = opts.rect || [0, 0, W, H];
         gl.uniform4f(L.u_rect, r[0], r[1], r[2], r[3]);
+        const fo = opts.focus;                                       // {a, b, r, dim}: resalta la nube cerca del segmento a–b
+        gl.uniform3fv(L.u_fa, fo ? fo.a : [0, 0, 0]); gl.uniform3fv(L.u_fb, fo ? fo.b : [0, 0, 0]);
+        gl.uniform2f(L.u_fr, fo ? fo.r : 1e9, fo ? fo.dim : 1);
+        const oc = opts.occlude;                                     // {p, r, margin}: nada tapa el punto p desde esta cámara
+        const pc = oc ? [0, 1, 2].map((i) => R[3 * i] * (oc.p[0] - C[0]) + R[3 * i + 1] * (oc.p[1] - C[1]) + R[3 * i + 2] * (oc.p[2] - C[2])) : [0, 0, 1];
+        gl.uniform4f(L.u_occ, pc[0], pc[1], pc[2], oc ? oc.r : 0); gl.uniform1f(L.u_margin, oc ? oc.margin : 0);
+        gl.uniform1f(L.u_sat, opts.saturation ?? 1);
+        gl.uniform1f(L.u_maxpt, (opts.maxPoint ?? 20) * this.dpr);   // tope del tamaño de cada punto (px de CSS)
         const attr = (name, buf, size, type, normalized) => {
           gl.bindBuffer(gl.ARRAY_BUFFER, buf);
           gl.enableVertexAttribArray(L[name]);
@@ -312,6 +334,7 @@
         gl.drawArrays(gl.TRIANGLES, 0, 6);
       }
       gl.depthMask(true);
+      if (opts.overlay) gl.disable(gl.DEPTH_TEST);                  // marcas siempre encima de la nube
       if (opts.lines?.length || opts.dots?.length) this.drawLines(cam, opts.lines || [], opts.dots || []);
       gl.disable(gl.SCISSOR_TEST);
     }

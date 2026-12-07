@@ -876,7 +876,11 @@ function make3D(f) {
     lines.appendChild(el);
     return el;
   });
-  const S = { r, cams, quads, sph, P, rectPx, k, cam: cams[0], opts: {}, rayAlpha: quads.map(() => 0), dotAlpha: 0, dot0: 0, axesAlpha: 0, cardDots: 1, view0: fu.vistas[0] };
+  // Cada foto ubica el daño por su cuenta (su rayo contra la nube): su propio impacto 3D.
+  // Los impactos a menos de EPS se juntan en el daño fusionado F.
+  const hits = fu.vistas.map((v) => v.impacto || P), F = fu.fusionado || P;
+  const S = { r, cams, quads, sph, P, F, hits, rectPx, k, cam: cams[0], opts: {}, rayAlpha: quads.map(() => 0), dotAlpha: 0, dot0: 0, axesAlpha: 0, cardDots: 1, view0: fu.vistas[0],
+    dotPos: P, hitAlpha: 0, hitMix: 0, sphereAlpha: 0, beam: null, cands: [], candAlpha: 0 };
   /* Cada cuadro: la nube y las fotos, y encima (con profundidad, así las fotos de adelante
      los tapan) el cono de cada cámara, los rayos al daño, el punto y los ejes de la torre. */
   const INK = [0.11, 0.17, 0.15], RAY = [1, 0.76, 0.2], AX = { x: [0.89, 0.34, 0.18], y: [0.31, 0.56, 0.23], z: [0.18, 0.5, 0.65] };
@@ -893,14 +897,22 @@ function make3D(f) {
           segs.push({ a: c[j], b: c[(j + 1) % 4], color: INK, alpha: a, width: 1.3 });
         }
       }
-      segs.push({ a: q.point, b: P, color: RAY, alpha: S.rayAlpha[i], width: 2.6 });
+      segs.push({ a: q.point, b: hits[i], color: RAY, alpha: S.rayAlpha[i], width: 2.6 });   // cada rayo termina en SU impacto
     });
+    if (S.beam) segs.push({ a: S.beam.a, b: S.beam.b, color: RAY, alpha: S.beam.alpha, width: 2.6 });
     for (const [s, j] of [["x", 0], ["y", 1], ["z", 2]]) {
       const tip = O.map((v, i) => v + (i === j ? AXL : 0));
       segs.push({ a: O, b: tip, color: AX[s], alpha: S.axesAlpha, width: 3 });
     }
     S.opts.lines = segs;
-    S.opts.dots = [{ p: P, color: RAY, alpha: S.dotAlpha, size: 15 }, { p: O, color: [1, 1, 1], alpha: S.axesAlpha, size: 9 },
+    // La esfera de radio EPS alrededor del daño fusionado, del tamaño que tiene en pantalla.
+    const zF = cam.R[6] * (F[0] - cam.C[0]) + cam.R[7] * (F[1] - cam.C[1]) + cam.R[8] * (F[2] - cam.C[2]);
+    const sphere = Math.max(40, (2 * fu.eps * cam.f) / Math.max(zF, 1e-3) / r.dpr);
+    S.opts.dots = [
+      ...S.cands.map((c) => ({ p: c.p, color: c.color, alpha: S.candAlpha * c.a, size: c.size })),   // la nube alrededor del rayo
+      { p: F, color: RAY, alpha: S.sphereAlpha * 0.35, size: sphere },
+      ...hits.map((h, i) => ({ p: h.map((v, j) => lerp(v, F[j], S.hitMix)), color: RAY, size: 9, alpha: Math.min(S.rayAlpha[i], S.hitAlpha) })),
+      { p: S.dotPos, color: RAY, alpha: S.dotAlpha, size: S.cands.length ? 11 : 15 }, { p: O, color: [1, 1, 1], alpha: S.axesAlpha, size: 9 },
       ...quads.map((q, i) => ({ p: q.point, color: RAY, size: i ? 11 : 15,                  // el daño en cada foto
         alpha: Math.max(Math.min(q.alpha, S.rayAlpha[i]) * S.cardDots, i ? 0 : q.alpha * S.dot0) }))];   // en la elegida, siempre
     r.render(cam, S.opts);
@@ -914,18 +926,120 @@ function make3D(f) {
   return S;
 }
 
-/* 1 · La ronda, de un solo movimiento: desde la foto elegida la cámara se aleja, da una
-   vuelta alrededor del daño mostrando todas las fotos que lo vieron (cada una en su pose,
-   con su rayo) y vuelve a la original, lista para la reconstrucción. */
+const v3 = {
+  add: (a, b) => a.map((v, i) => v + b[i]), sub: (a, b) => a.map((v, i) => v - b[i]), mul: (a, s) => a.map((v) => v * s),
+  dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], norm: (a) => { const n = Math.hypot(...a) || 1; return a.map((v) => v / n); },
+  cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+};
+/* Interpola entre dos cámaras del visor (orientación por slerp). */
+function camLerp(a, b, e) {
+  return { R: Fusion3D.fromQuat(Fusion3D.slerp(Fusion3D.toQuat(a.R), Fusion3D.toQuat(b.R), e)), C: a.C.map((v, i) => lerp(v, b.C[i], e)),
+    f: lerp(a.f, b.f, e), px: lerp(a.px, b.px, e), py: lerp(a.py, b.py, e) };
+}
+const groupCaption = (fu) => ["Los impactos <br>se agrupan",
+  `Cada foto ubicó el daño por su cuenta, con su rayo y la nube; ninguna se empareja con otra. Los impactos a menos de ${String(fu.eps).replace(".", ",")} (unidades del modelo) son el mismo daño: detectado en ${fu.fotos} fotos, queda confirmado (≥ 2).`];
+
+/* 1 · Un rayo por centro: la nube densa ya existe (SfM + MVS). Desde la foto elegida la
+   cámara se corre de costado: el rayo del centro atraviesa la nube y el daño queda en el
+   grupo de puntos más cercano a la cámara. Una sola foto, sin triangular. */
+async function sceneRay(t, f) {
+  const fu = f.fusion, ry = fu.rayo;
+  caption("Un rayo <br>por centro", "Con la pose de SfM, el centro detectado es un rayo que sale de la cámara. El daño está en algún punto de ese rayo.");
+  const S = make3D(f);
+  const cloudReady = loadCloud().catch(() => {});
+  await S.quads[0].loaded;
+  alive(t);
+  await tween(300, t, (e) => { S.quads[0].alpha = e; S.dot0 = e; S.draw(); });
+  await cloudReady;
+  alive(t);
+  if (window.NUBE && !S.r.cloud) S.r.setCloud(window.NUBE);
+
+  // Cámara de costado: perpendicular al rayo y un poco desde arriba, encuadrando el
+  // tramo a–b del rayo (primero entero, después de cerca, alrededor del impacto).
+  const c0 = S.cams[0], C0 = c0.C, q = S.quads[0], H = S.r.canvas.height, rp = S.rectPx;
+  const dir = v3.norm(v3.sub(S.P, C0)), at = (d) => v3.add(C0, v3.mul(dir, d));
+  const dP = v3.dot(v3.sub(S.P, C0), dir);
+  const pts = ry ? [...ry.delante, ...ry.grupo, ...ry.detras] : [];
+  const last = Math.max(dP, ...pts.map((p) => v3.dot(v3.sub(p, C0), dir)));
+  const far = Math.max(last + 0.25 * dP, dP * 1.12);
+  let side = v3.cross(dir, [0, 0, 1]);
+  side = Math.hypot(...side) < 1e-3 ? [1, 0, 0] : v3.norm(side);
+  const fS = H * 0.9;
+  const frame = (a, b) => {
+    const M = v3.mul(v3.add(at(a), at(b)), 0.5), D = ((b - a) * fS) / ((rp[2] - rp[0]) * 0.85);
+    const C = v3.add(M, v3.add(v3.mul(side, D), [0, 0, 0.3 * D]));
+    return { R: Fusion3D.lookAt(C, M), C, f: fS, px: (rp[0] + rp[2]) / 2, py: H / 2 };
+  };
+  // De cerca: siempre centrado en el impacto, con el mismo encuadre relativo en todas las fotos.
+  const camS = frame(0, far), zA = Math.max(0, dP - 0.3 * dP), camZ = frame(dP - 0.14 * dP, dP + 0.14 * dP);
+  const GREY = [0.42, 0.45, 0.44], GROUP = [0.09, 0.62, 0.45];
+  S.cands = ry ? [...ry.delante.map((p) => ({ p, color: GREY, a: 1, size: 9 })), ...ry.detras.map((p) => ({ p, color: GREY, a: 1, size: 9 })),
+    ...ry.grupo.map((p) => ({ p, color: GROUP, a: 1, size: 12 }))] : [];
+  // Rótulos de los dos grupos, en la vista de cerca (la cámara queda quieta mientras se ven).
+  const mean = (ps) => [0, 1, 2].map((j) => ps.reduce((m, p) => m + p[j], 0) / ps.length);
+  const tags = ry ? [[ry.grupo, "grupo elegido", "grupo", 34], [ry.detras, "más atrás", "", -22]].filter(([ps]) => ps.length).map(([ps, txt, cls, dy]) => {
+    const el = document.createElementNS(SVGNS, "text");
+    el.textContent = txt; el.setAttribute("class", `ray-tag ${cls}`); el.style.opacity = 0;
+    lines.appendChild(el);
+    const [x, y, z] = S.r.project(camZ, mean(ps));
+    const ok = Number.isFinite(x) && Number.isFinite(y);
+    el.setAttribute("x", ok ? x / S.k + 18 : 0); el.setAttribute("y", ok ? y / S.k + dy : 0);
+    el.dataset.inside = ok && z > 0 && x > rp[0] && x < rp[2] - 60 * S.k && y > rp[1] && y < rp[3] ? 1 : 0;   // fuera del cuadro: no se rotula
+    return el;
+  }) : [];
+  if (tags.length === 2) {                                         // rótulos muy cerca: se separan en vertical
+    const [g, d] = tags, gy = +g.getAttribute("y"), dy = +d.getAttribute("y");
+    if (Math.abs(+g.getAttribute("x") - +d.getAttribute("x")) < 170 && Math.abs(gy - dy) < 46) {
+      g.setAttribute("y", Math.max(gy, dy) + 24); d.setAttribute("y", Math.min(gy, dy) - 24);
+    }
+  }
+  // La nube: nítida (puntos chicos, opaca) cerca del rayo y apenas insinuada lejos de él.
+  const focus = { a: at(zA), b: at(far), r: 0.06 * dP, dim: 1 };
+  S.opts = { cloud: 0, mix: 1, scale: 1.2, overlay: true, focus };   // colores de la torre, puntos más chicos
+  S.beam = { a: C0, b: C0, alpha: 1 };
+  await tween(1400, t, (e) => { S.opts.cloud = e; q.scale(lerp(1, 2.2, e)); S.draw(camLerp(c0, camS, e)); });
+  await tween(600, t, (e) => { S.beam.b = at(far * e); S.draw(camS); });
+  S.dotAlpha = 1;
+  await tween(700, t, (e) => { S.dotPos = q.point.map((v, i) => lerp(v, S.P[i], e)); S.draw(camS); });
+
+  // De cerca: los puntos de la nube alrededor del rayo y el grupo que se elige.
+  const n = ry ? ry.n : { grupo: 0, detras: 0, delante: 0 };
+  caption("Pega en la torre <br>más cercana", `Los puntos de la nube que caen a menos de 15 px del centro se ordenan por distancia a la cámara. El daño va al grupo más cercano con al menos 5 puntos a una distancia parecida (acá, ${n.grupo} puntos)${n.detras ? `; los ${n.detras} de más atrás (otra barra o el suelo) se descartan` : ""}.`);
+  // De cerca se saca solo lo que tapa el impacto (un cono de la cámara al grupo): el resto
+  // de la torre alrededor sigue a la vista.
+  const cut = (e) => ({ p: S.P, r: 0.08 * dP * e, margin: 0.03 * dP });
+  await tween(1000, t, (e) => { const cam = camLerp(camS, camZ, e); S.candAlpha = e; S.opts.occlude = cut(e); S.opts.maxPoint = lerp(20, 4, e); S.draw(cam); });   // de cerca, puntos chicos: se ve el detalle
+  tags.forEach((el) => (el.style.opacity = el.dataset.inside === "1" ? 1 : 0));
+  await wait(1600, t);
+  tags.forEach((el) => el.remove());
+  // De vuelta a la foto, sin la nube: la ronda sigue desde ahí con este mismo visor.
+  await tween(1100, t, (e) => {
+    const cam = camLerp(camZ, c0, e);
+    S.opts.cloud = 1 - e; S.candAlpha = 1 - e; S.beam.alpha = 1 - e; q.scale(lerp(2.2, 1, e));
+    S.opts.occlude = cut(1 - e); S.opts.maxPoint = lerp(4, 20, e);
+    S.draw(cam);
+  });
+  S.beam = null; S.cands = []; S.opts = {};
+  S.draw(c0);
+  formula("");
+  carry3D = { S, f };
+}
+
+/* 2 · La ronda, de un solo movimiento: desde la foto elegida la cámara se aleja, da una
+   vuelta alrededor del daño mostrando todas las fotos que lo detectaron (cada una en su
+   pose, con su rayo hasta su propio impacto), los impactos se juntan en un daño y vuelve
+   a la original, lista para ver la torre. */
 async function sceneOrbit(t, f) {
   const fu = f.fusion, n = fu.vistas.length;
-  caption("El mismo daño, <br>desde otras fotos", `El detector marcó este desprendimiento en ${fu.fotos} fotos. COLMAP sabe desde dónde se sacó cada una: acá están en su lugar, alrededor de la torre.`);
-  const S = make3D(f);
+  caption("El mismo daño, <br>desde otras fotos", `El detector marcó este desprendimiento en ${fu.fotos} fotos. Cada una hace lo mismo: su rayo contra la nube da su propio punto 3D.`);
+  const kept = carry3D && carry3D.f === f && world.contains(carry3D.S.r.canvas);
+  const S = kept ? carry3D.S : make3D(f);
+  carry3D = null;
   loadCloud().catch(() => {});                                    // la nube se va cargando mientras dura la ronda
   await S.quads[0].loaded;
   alive(t);
-  await tween(350, t, (e) => { S.quads[0].alpha = e; S.draw(); });
-  await tween(200, t, (e) => { S.dotAlpha = e; S.dot0 = e; S.draw(); });
+  if (!kept) await tween(350, t, (e) => { S.quads[0].alpha = e; S.dot0 = e; S.draw(); });
+  await tween(200, t, (e) => { S.dotAlpha = e; S.dot0 = 1; S.dotPos = S.P; S.draw(); });
   const note = put(box("f-note", `<b>${n}</b> fotos del mismo desprendimiento, cada una en su pose`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
   anim(note, [{ opacity: 0 }, { opacity: 1 }], { duration: 400 }, t);
 
@@ -937,7 +1051,7 @@ async function sceneOrbit(t, f) {
   const lift = 0.5 * S.sph.reduce((m, v) => m + v.r * Math.sin(v.el), 0) / S.sph.length;   // las cámaras están más arriba que el daño
   const smooth = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
   let told = false;
-  await tween(5600, t, (s) => {
+  await tween(5200, t, (s) => {
     const out = smooth(0, 0.2, s) * (1 - smooth(0.8, 1, s));       // 0 en la foto, 1 en la órbita
     const az = s0.az + 2 * Math.PI * easeInOut(s), el = lerp(s0.el, elO, out), rr = lerp(s0.r, rO, out);
     const C = [P[0] + rr * Math.cos(el) * Math.cos(az), P[1] + rr * Math.cos(el) * Math.sin(az), P[2] + rr * Math.sin(el)];
@@ -955,13 +1069,20 @@ async function sceneOrbit(t, f) {
       if (i) qd.alpha = appear;                                     // siempre visibles: solo cambian de tamaño
     });
     S.rayAlpha.fill(show); S.axesAlpha = show;
-    if (s > 0.45 && !told) { told = true; caption("Todos apuntan <br>al mismo punto", `Cada foto ve el daño desde otro lado y su rayo cruza la torre en el mismo lugar: ${fu.fotos} detecciones, un solo desprendimiento en 3D.`); }
+    // Cada rayo termina en su impacto; a mitad de la vuelta aparece la esfera de radio EPS
+    // y los impactos se funden en el daño fusionado.
+    const merge = smooth(0.45, 0.7, s);
+    S.hitAlpha = appear; S.hitMix = merge;
+    S.sphereAlpha = smooth(0.38, 0.5, s) * (1 - smooth(0.78, 0.9, s));
+    S.dotAlpha = Math.max(1 - appear, merge); S.dotPos = merge > 0.5 ? S.F : S.P;
+    if (s > 0.42 && !told) { told = true; caption(...groupCaption(fu)); }
     S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(c0.f, fO, out), px: c0.px, py: c0.py });
   }, (s) => s);
   S.quads.forEach((qd, i) => { if (i) qd.alpha = 0; });          // ya quedaron afuera del marco
   S.opts.clip = S.rectPx;
   S.draw(c0);
   // De vuelta en la original: mientras la foto está quieta se prepara la nube detrás.
+  S.hitAlpha = 0; S.sphereAlpha = 0; S.dotAlpha = 1; S.dotPos = S.F;
   anim(note, [{ opacity: 1 }, { opacity: 0 }], { duration: 400 }, t);
   await Promise.all([wait(300, t), prepareCloud(S, t)]);
   // La Reconstrucción sigue con este mismo visor, sin corte entre capítulos.
@@ -973,10 +1094,8 @@ async function prepareCloud(S, t) {
   const img = await S.quads[0].loaded;
   await loadCloud();
   alive(t);
-  if (!S.r.cloud) {
-    S.r.setCloud(window.NUBE);
-    if (img) S.r.paintFromPhoto(img, S.view0);
-  }
+  if (!S.r.cloud) S.r.setCloud(window.NUBE);
+  if (img && !S.painted) { S.r.paintFromPhoto(img, S.view0); S.painted = true; }
   S.opts = { cloud: 1, mix: 0, rect: S.rectPx, clip: S.rectPx };
   S.draw();
 }
@@ -986,7 +1105,7 @@ async function prepareCloud(S, t) {
    cámara se aleja y gira: era la torre en 3D. */
 async function sceneRecon(t, f) {
   const fu = f.fusion;
-  caption("Todos apuntan <br>al mismo punto", `Cada foto ve el daño desde otro lado y su rayo cruza la torre en el mismo lugar: ${fu.fotos} detecciones, un solo desprendimiento en 3D.`);
+  caption(...groupCaption(fu));
   // Si viene de la Ronda, sigue con el mismo visor (ya con la nube lista); si se entró
   // directo a este capítulo, se arma de cero.
   const kept = carry3D && carry3D.f === f && world.contains(carry3D.S.r.canvas);
@@ -1025,7 +1144,7 @@ async function sceneRecon(t, f) {
   let told = false;
   await tween(5000, t, (s) => {
     S.quads[0].alpha = 1 - smooth(IN - 0.12, IN + 0.08, s);        // la foto se disuelve alrededor del máximo zoom
-    if (s > IN && !told) { told = true; caption("Era la torre <br>en 3D", "La misma vista, ahora reconstruida con COLMAP: cada punto de la nube está en su lugar en el espacio, y el desprendimiento queda ubicado sobre la torre."); }
+    if (s > IN && !told) { told = true; caption("El daño <br>sobre la torre", "La misma vista en la nube densa de COLMAP: el desprendimiento queda ubicado en 3D sobre la estructura, confirmado por varias fotos."); }
     if (s <= IN) {                                                 // acercándose: la cámara quieta, se cierra el encuadre
       const z = easeInOut(s / IN);
       S.opts.scale = lerp(2.1, ptZoom, z); S.opts.clip = r0;
@@ -1042,7 +1161,7 @@ async function sceneRecon(t, f) {
     S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(cz.f, fEnd, e), px: lerp(cz.px, c0.px, e), py: lerp(cz.py, H / 2, e) });
   }, (s) => s);
   S.opts.clip = null;
-  const label = put(box("f-note", `desprendimiento visto en <b>${fu.fotos}</b> fotos`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
+  const label = put(box("f-note", `detectado en <b>${fu.fotos}</b> fotos · confirmado`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
   anim(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 500 }, t);
   // El giro arranca de a poco, así no hay tirón al terminar el alejamiento.
   await tween(9000, t, (e) => { const o = orbit(a0 + e * 2.1); S.draw({ ...o, f: fEnd, px: c0.px, py: H / 2 }); }, (s) => 1 - Math.cos(s * Math.PI / 2));
@@ -1074,8 +1193,9 @@ const CHAPTERS = [
   { stage: 2, detail: true, nav: "Votos", run: sceneVotes },
   { stage: 2, detail: true, nav: "Fusión", run: sceneMerge },
   { stage: 2, detail: true, nav: "Toda la foto", run: scenePhoto },
-  { stage: 3, nav: "Ronda", run: sceneOrbit },
-  { stage: 3, nav: "Reconstrucción", run: sceneRecon, keep: true },
+  { stage: 3, nav: "Rayo", run: sceneRay },
+  { stage: 3, nav: "Ronda", run: sceneOrbit, keep: true },
+  { stage: 3, nav: "Torre", run: sceneRecon, keep: true },
 ];
 
 /* Barra: solo las etapas; la que está corriendo se despliega y muestra sus capítulos. */
