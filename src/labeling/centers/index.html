@@ -92,7 +92,7 @@ body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenter
 </style>
 <header>
   <h1>Centros de despintura</h1>
-  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch" hidden>Lote de deterioros</option></select></div>
+  <div class="row"><label for="mode">Modo</label><select id="mode" disabled><option value="review">Etiquetado</option><option value="synthetic">Deterioro sintético</option><option value="scratch-batch">Lote de deterioros</option></select></div>
   <div class="row review-only"><label for="reviewer">Reviewer</label><select id="reviewer"><option value="">Elegí tu nombre</option><option>Cata</option><option>Patru</option><option>Mathi</option></select></div>
   <span id="progress"></span>
 </header>
@@ -553,7 +553,7 @@ function flush() {
       const result = await request('/api/save', {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload),
       });
-      rows[index] = result;
+      rows[index] = {...result, scratch_batch: rows[index].scratch_batch};
       if (revision === rev) {
         record = structuredClone(result.record);
         dirty = false;
@@ -652,7 +652,10 @@ function clearImage() {
 async function openImage(next) {
   clearImage();
   if (next === undefined) {
-    message(isSynthetic() ? 'No hay imágenes revisadas en este filtro.'
+    const hasBatch = rows.some(entry => entry.scratch_batch && entry.synthetic_batch);
+    message(isBatch() ? (hasBatch ? 'No hay variantes del lote con este filtro.'
+      : 'El manifiesto activo no tiene variantes disponibles. Para abrir el lote de Mathi, iniciá el visor con --relabel-mathi data/annotations/center_detection/relabel_mathi.')
+      : isSynthetic() ? 'No hay imágenes revisadas en este filtro.'
       : activeReviewer ? 'No hay imágenes con este filtro.' : 'Elegí tu nombre para abrir el lote.');
     return;
   }
@@ -1439,11 +1442,10 @@ for (const id of filters) {
       $('filter').querySelector('[value="unchecked"]').hidden = true;
       $('referenceToggle').hidden = false;
     }
-    const batchOption = $('mode').querySelector('[value="scratch-batch"]');
-    batchOption.hidden = !rows.some(entry => entry.scratch_batch && entry.synthetic_batch);
-    if (!batchOption.hidden && new URLSearchParams(location.search).get('mode') === 'scratch-batch') {
-      $('mode').value = 'scratch-batch';
-      applyMode('scratch-batch');
+    const requestedMode = new URLSearchParams(location.search).get('mode');
+    if (requestedMode === 'synthetic' || requestedMode === 'scratch-batch') {
+      $('mode').value = requestedMode;
+      applyMode(requestedMode);
     }
     $('heatmapToggle').hidden = !heatmapAvailable;
     populateTowers();

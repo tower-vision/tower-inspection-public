@@ -8,17 +8,15 @@ ubicados en la torre, salteando tomas consecutivas para que el fichero sea varia
 Para cada una corre YOLO26M-seg (el mejor modelo de segmentación del informe) y guarda
 lo que calcula por dentro: la entrada, los tres mapas de características, los
 prototipos de máscara con más peso, la máscara suave y la final.
-Escribe ``expo/data/pipeline/`` y ``expo/data/pipeline.js``. Si faltan las tablas
-históricas de fusión, reutiliza los centros y las vistas 3D de la demo publicada.
-``--recalcular-fusion`` fuerza la preparación a partir de la reconstrucción local
-de T02 y, si faltan las tablas históricas, pasa el detector por todo el vuelo.
+Escribe ``expo/data/pipeline/`` y ``expo/data/pipeline.js``. Los centros y la
+fusión se calculan con el detector configurado para la expo y la reconstrucción
+local de T02.
 """
 from __future__ import annotations
 
 import argparse
 import json
 import re
-import shutil
 import sys
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
@@ -31,13 +29,12 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+from scripts.expo.detector import DET_CONF, DET_WEIGHTS, DETECTOR, MERGE_PX
+
 RAW = ROOT / "data/raw/T02"
 FUSION = ROOT / "artifacts/fusion/T02"
-HITS_CSV = FUSION / "hits.csv"
-DET_CSV = FUSION / "detecciones_resnet18_layer4_1024_reviewed_20261120_c0.73.csv"
 SEG_WEIGHTS = ROOT / "weights/segmentation/yolo26m_seg_1056_seed42/best.pt"
-PUBLISHED = Path(__file__).resolve().parent / "data"
-OUT = PUBLISHED
+OUT = Path(__file__).resolve().parent / "data"
 WIDTH = 1600            # ancho exportado: nítido en la carta del fichero y en el centro
 POOL = 12               # se eligen 12 tomas variadas y el fichero muestra las primeras
 MIN_GAP = 6             # tomas a menos de 6 fotos de distancia se parecen demasiado
@@ -270,9 +267,6 @@ def crops_stage(src: Path, mask: np.ndarray, folder: Path, points: pd.DataFrame)
                 zoom=dict(pt=[float(best.x) / W, float(best.y) / H], lado=side, bajo=low))
 
 
-DET_WEIGHTS = ROOT / "artifacts/center_detection/resnet18_layer4_1024_reviewed_20261120/last.pt"
-DET_CONF = 0.73          # umbral de los centros del informe
-MERGE_PX = 12            # radio de fusión de votos (píxeles de la foto)
 VOTE_SIDE = 96           # lado de la zona donde se dibujan los votos (px del recorte)
 VOTE_MIN = 0.3           # votos que se dibujan: celdas con puntaje desde acá
 
@@ -326,8 +320,8 @@ def detection_stage(src: Path, rec: dict, folder: Path, points: pd.DataFrame, mo
     Guarda el recorte, el mapa de puntajes, los votos de una zona alrededor del daño y
     los centros que salen de fusionar los votos. Además, todos los centros de la foto.
     """
-    from src.models.center_detection.inference import _merge
     from src.models.center_detection.center_voting_detector import _image_tensor
+    from src.models.center_detection.voting import merge_votes
 
     img = np.asarray(Image.open(src).convert("RGB"))
     H, W = img.shape[:2]
@@ -352,7 +346,7 @@ def detection_stage(src: Path, rec: dict, folder: Path, points: pd.DataFrame, mo
     vs = s[rows, cols]
     ok = (votes >= 0).all(1) & (votes[:, 0] < ww) & (votes[:, 1] < wh)
     votes, vs, rows, cols = votes[ok], vs[ok], rows[ok], cols[ok]
-    keep = _merge(votes, vs, MERGE_PX)
+    keep = merge_votes(votes, vs, MERGE_PX)
     owner = np.full(len(votes), -1)
     for j, i in enumerate(keep):                                         # a qué centro va cada voto
         d = np.hypot(*(votes - votes[i]).T)
@@ -549,29 +543,15 @@ def fusion_stage(name: str, folder: Path, ctx: FusionContext) -> dict:
 
 def prepare_geometry(
     folder: Path, n: int, segment: bool, cloud: bool,
-    names: list[str] | None = None, recalculate: bool = False,
+    names: list[str] | None = None,
 ) -> list:
     """Prepara la selección y la fusión en un proceso separado de PyTorch."""
-    historical = DET_CSV.is_file() and HITS_CSV.is_file()
-    if not historical or segment or cloud or recalculate:
-        from src.fusion.pipeline import lift, load_or_detect, load_scene
+    from src.fusion.pipeline import lift, load_or_detect, load_scene
 
-        scene = load_scene(RAW, RECON)
-        index = scene.index
-    else:
-        index = {path.name: path for path in (RAW / "detection").iterdir() if path.is_file()}
-
-    if historical:
-        dets = pd.read_csv(DET_CSV)
-    else:
-        print("Preparando los centros y su proyección 3D en T02…", flush=True)
-        dets = load_or_detect(scene, detector_weights(), FUSION, DET_CONF, MERGE_PX)
-    dets = dets[dets.image_name.isin(index)]
-    if historical and not recalculate:
-        hits = pd.read_csv(HITS_CSV)
-        hits = hits[hits.image.isin(index)]
-    else:
-        hits = lift(scene, dets)
+    scene = load_scene(RAW, RECON)
+    index = scene.index
+    dets = load_or_detect(scene, DET_WEIGHTS, FUSION, DET_CONF, MERGE_PX)
+    hits = lift(scene, dets)
     if names is None:
         names = pick(dets, hits, max(POOL, n)).head(n).index.tolist()
         if not names:
@@ -596,88 +576,24 @@ def prepare_geometry(
     return photos
 
 
-def detector_weights() -> Path:
-    published = ROOT / "weights/center_detection" / DET_WEIGHTS.parent.name / DET_WEIGHTS.name
-    return published if published.is_file() else DET_WEIGHTS
-
-
-def published_inputs(folder: Path, n: int, segment: bool) -> list | None:
-    """Reutiliza los centros y las vistas del fichero que ya acompaña a la demo."""
-    seed = FUSION / "demo"
-    source = seed if (seed / "pipeline.js").is_file() else PUBLISHED
-    try:
-        manifest = (source / "pipeline.js").read_text(encoding="utf-8")
-        fotos = json.loads(manifest[manifest.index("{"):manifest.rindex("}") + 1])["fotos"]
-        if len(fotos) < n:
-            return None
-
-        photos, atlases = [], []
-        for i, foto in enumerate(fotos[:n]):
-            src = RAW / "detection" / foto["nombre"]
-            if not src.is_file():
-                return None
-            points = pd.DataFrame(foto["deteccion"]["foto"], columns=["x", "y", "confidence"])
-            if points.empty:
-                return None
-            points[["x", "y"]] *= [foto["w"], foto["h"]]
-            fusion = foto["fusion"] if segment else None
-            if segment:
-                sub = folder / "pipeline" / f"{i:02d}"
-                sub.mkdir()
-                if fusion["atlas"] is not None:
-                    atlas = source / "pipeline" / Path(foto["seg"]["dir"]).name / fusion["atlas"]["src"]
-                    if not atlas.is_file():
-                        return None
-                    atlases.append((atlas, sub / atlas.name))
-            photos.append((src, points, fusion))
-    except (FileNotFoundError, KeyError, ValueError):
-        return None
-
-    for atlas, target in atlases:
-        shutil.copyfile(atlas, target)
-    if OUT == PUBLISHED and source == PUBLISHED and (not segment or n < len(fotos)):
-        # Una exportación parcial reemplaza el manifiesto. Conservá el fichero de
-        # referencia para que la siguiente exportación pueda recuperar todas las fotos.
-        seed.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=seed.parent) as pending:
-            snapshot = Path(pending)
-            for atlas in source.glob("pipeline/*/ronda.jpg"):
-                target = snapshot / atlas.relative_to(source)
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(atlas, target)
-            (snapshot / "pipeline.js").write_text(manifest, encoding="utf-8")
-            if not seed.exists():
-                snapshot.rename(seed)
-    return photos
-
-
-def main(n: int, segment: bool, cloud: bool = False, recalculate: bool = False) -> None:
-    if segment:
-        for path in (SEG_WEIGHTS, detector_weights()):
-            if not path.is_file():
-                raise FileNotFoundError(f"Falta {path}. Ejecutá scripts/download/download_weights.py.")
+def main(n: int, segment: bool, cloud: bool = False) -> None:
+    for path in (DET_WEIGHTS, SEG_WEIGHTS) if segment else (DET_WEIGHTS,):
+        if not path.is_file():
+            raise FileNotFoundError(f"Falta {path}. Ejecutá scripts/download/download_weights.py.")
     OUT.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=OUT) as pending:
         staging = Path(pending)
         folder = staging / "pipeline"
         folder.mkdir()
-        selected = None
-        if not recalculate and not cloud and not (DET_CSV.is_file() and HITS_CSV.is_file()):
-            selected = published_inputs(staging, n, segment)
-        if selected is None:
-            # macOS usa runtimes OpenMP distintos para PyTorch y COLMAP.
-            with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
-                selected = pool.submit(
-                    prepare_geometry, staging, n, segment, cloud, recalculate=recalculate,
-                ).result()
-        else:
-            print("Reutilizando los centros y vistas 3D de la demo publicada.", flush=True)
+        # macOS usa runtimes OpenMP distintos para PyTorch y COLMAP.
+        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+            selected = pool.submit(prepare_geometry, staging, n, segment, cloud).result()
 
         if segment:
             from src.models.center_detection.inference import load_detector
 
             seg = Segmenter(SEG_WEIGHTS)
-            det_model = load_detector(detector_weights())
+            det_model = load_detector(DET_WEIGHTS)
 
         fotos = []
         for i, (src, points, fusion) in enumerate(selected):
@@ -699,7 +615,7 @@ def main(n: int, segment: bool, cloud: bool = False, recalculate: bool = False) 
                   + (f"  · torre {foto['seg']['conf']} · {foto['seg']['cobertura']:.0%} de la foto" if segment else ""),
                   flush=True)
 
-        publish(staging, dict(fotos=fotos))
+        publish(staging, {"detector": DETECTOR, "fotos": fotos})
     print(f"{len(fotos)} fotos → {OUT / 'pipeline'}")
 
 
@@ -714,15 +630,19 @@ def publish(staging: Path, data: dict) -> None:
     manifest.replace(OUT / manifest.name)
 
 
-def only_fusion(cloud: bool, recalculate: bool = False) -> None:
+def only_fusion(cloud: bool) -> None:
     """Agrega la etapa 2D → 3D a lo ya exportado, sin volver a correr la segmentación."""
     path = OUT / "pipeline.js"
     text = path.read_text(encoding="utf-8")
     data = json.loads(text[text.index("{"):text.rindex("}") + 1])
+    if data.get("detector") != DETECTOR or any(
+        foto.get("deteccion", {}).get("umbral") != DET_CONF for foto in data["fotos"]
+    ):
+        raise ValueError("Ejecutá la exportación completa para actualizar el detector y la fusión.")
     names = [foto["nombre"] for foto in data["fotos"]]
     with TemporaryDirectory(dir=OUT) as pending:
         staging = Path(pending)
-        selected = prepare_geometry(staging, len(names), True, cloud, names, recalculate)
+        selected = prepare_geometry(staging, len(names), True, cloud, names)
         for foto, (_, _, fusion) in zip(data["fotos"], selected):
             foto["fusion"] = fusion
             print(f"  {foto['nombre']}  {len(fusion['vistas'])} vistas de {fusion['fotos']} fotos")
@@ -765,7 +685,7 @@ if __name__ == "__main__":
     ap.add_argument("--sin-segmentacion", action="store_true", help="solo las fotos, sin correr YOLO26M-seg")
     ap.add_argument("--solo-fusion", action="store_true", help="agrega la etapa 2D → 3D a lo ya exportado")
     ap.add_argument("--compactar", action="store_true", help="junta las imágenes ya exportadas en un atlas por grupo")
-    ap.add_argument("--recalcular-fusion", action="store_true", help="prepara la fusión con la reconstrucción local de T02")
+    ap.add_argument("--recalcular-fusion", action="store_true", help="compatibilidad: la fusión siempre se prepara con la reconstrucción local")
     ap.add_argument("--nube", action="store_true", help="exporta también la nube densa (data/nube.js)")
     args = ap.parse_args()
     if args.n < 1:
@@ -773,6 +693,6 @@ if __name__ == "__main__":
     if args.compactar:
         compact()
     elif args.solo_fusion:
-        only_fusion(args.nube, args.recalcular_fusion)
+        only_fusion(args.nube)
     else:
-        main(args.n, not args.sin_segmentacion, args.nube, args.recalcular_fusion)
+        main(args.n, not args.sin_segmentacion, args.nube)

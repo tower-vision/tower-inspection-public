@@ -108,6 +108,15 @@
   }
   const b64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
+  function photoPixels(img) {
+    const canvas = document.createElement("canvas");
+    canvas.width = img.naturalWidth;
+    canvas.height = img.naturalHeight;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, canvas.width, canvas.height);
+  }
+
   /* ---- rotaciones: matriz 3×3 (por filas) ↔ cuaternión, y slerp ---- */
   function toQuat(m) {
     const [a, b, c, d, e, f, g, h, i] = m, tr = a + e + i;
@@ -177,11 +186,7 @@
 
     /* Pinta cada punto con el color que tiene en la foto (solo los que esa cámara ve de frente). */
     paintFromPhoto(img, view) {
-      const cv = document.createElement("canvas"), W = img.naturalWidth, H = img.naturalHeight;
-      cv.width = W; cv.height = H;
-      const ctx = cv.getContext("2d");
-      ctx.drawImage(img, 0, 0);
-      const pix = ctx.getImageData(0, 0, W, H).data;
+      const { width: W, height: H, data: pix } = photoPixels(img);
       const s = W / view.W, R = view.R, C = view.C, f = view.f * s, cx = view.cx * s, cy = view.cy * s;
       const GW = 200, GH = Math.round(200 * H / W), zbuf = new Float32Array(GW * GH).fill(Infinity);
       const n = this.n, q = this.q, mn = this.min, sp = this.span, uv = new Float32Array(n * 3);
@@ -238,13 +243,17 @@
           gl.texParameteri(gl.TEXTURE_2D, k, v);
         const loaded = new Promise((res) => {
           const img = new Image();
-          img.onload = () => {
-            gl.bindTexture(gl.TEXTURE_2D, tex);
-            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
-            res(img);
-          };
+          img.onload = () => res(img);
           img.onerror = () => res(null);
           img.src = src;
+        }).then((img) => {
+          if (!img || gl.isContextLost()) return null;
+          // Pasar filas RGBA contiguas evita depender del formato interno del decodificador JPEG.
+          const { width, height, data } = photoPixels(img);
+          const pixels = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+          gl.bindTexture(gl.TEXTURE_2D, tex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+          return img;
         });
         this.textures[src] = { tex, loaded };
       }

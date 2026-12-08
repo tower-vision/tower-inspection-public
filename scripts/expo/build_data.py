@@ -14,6 +14,8 @@ import json
 import re
 import shutil
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
@@ -24,10 +26,9 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
     sys.path.insert(0, str(ROOT))
+from scripts.expo.detector import DET_CONF, DET_WEIGHTS, DETECTOR, MERGE_PX
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
-from src.fusion import geometry as fg  # noqa: E402
-from src.fusion.pipeline import load_scene  # noqa: E402
 
 RAW = ROOT / "data/raw/T02"
 RECON = ROOT / "artifacts/reconstruction"
@@ -46,7 +47,10 @@ def segment(path: Path) -> np.ndarray:
     """Máscara de la torre del frente predicha por YOLO26L-seg: unión de sus instancias."""
     from ultralytics import YOLO
 
-    r = YOLO(str(SEG_WEIGHTS)).predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF,
+    weights = SEG_WEIGHTS
+    if not weights.is_file():
+        weights = ROOT / "artifacts/segmentation" / weights.parent.name / "weights/best.pt"
+    r = YOLO(str(weights)).predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF,
                                        retina_masks=True, verbose=False)[0]
     if r.masks is None:
         raise RuntimeError(f"YOLO26L no segmentó torre en {path.name}.")
@@ -121,6 +125,8 @@ def exif_facts(path: Path) -> dict:
 
 def frustum(model, image, size: float) -> np.ndarray:
     """Centro y cuatro esquinas de la pirámide de visión, en coordenadas de COLMAP."""
+    from src.fusion import geometry as fg
+
     cam = model.cameras[image.camera_id]
     R, t = fg.pose_cam_from_world(image)
     f, cx, cy = cam.params[0], cam.params[1], cam.params[2]
@@ -170,10 +176,10 @@ def render_tower(X, C, dam, conf, cams) -> None:
     save(fig, "reconstruccion.png")
 
 
-def main(photo: str) -> None:
-    for name in ("detecciones.csv", "hits.csv", "danos_3d.csv", "summary.json"):
-        if not (FUSION / name).is_file():
-            raise FileNotFoundError(f"Falta {FUSION / name}. Ejecutá notebooks/06_fusion.ipynb.")
+def main(photo: str, device: str = "cpu") -> None:
+    from src.fusion import geometry as fg
+    from src.fusion.pipeline import damages_3d, lift, load_or_detect, load_scene
+
     scene = load_scene(RAW, RECON)
     model, frame, tower = scene.model, scene.frame, scene.tower
     photo_keys = [name for name, path in scene.index.items() if path.name == photo]
@@ -181,12 +187,13 @@ def main(photo: str) -> None:
         raise ValueError(f"Se esperaba una foto de detección registrada para {photo}.")
     photo_key = photo_keys[0]
     src, image = scene.index[photo_key], scene.images[photo_key]
-    all_det = pd.read_csv(FUSION / "detecciones.csv")
+    all_det = load_or_detect(scene, DET_WEIGHTS, FUSION, DET_CONF, MERGE_PX, device=device)
     det = all_det[all_det.image_name == photo_key]
-    hits = pd.read_csv(FUSION / "hits.csv")
-    dam = pd.read_csv(FUSION / "danos_3d.csv")
-    confidence = json.loads((FUSION / "summary.json").read_text(encoding="utf-8"))["confidence"]
-    mask = segment(src)
+    hits = lift(scene, all_det)
+    dam, _ = damages_3d(scene, hits, eps=0.02, min_fotos=2)
+    # PyTorch y COLMAP cargan runtimes OpenMP distintos en macOS.
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+        mask = pool.submit(segment, src).result()
 
     for sub in ("data", "vendor"):
         (OUT / sub).mkdir(exist_ok=True)
@@ -205,7 +212,7 @@ def main(photo: str) -> None:
     # 3. Recortes: grilla completa y ventanas que tocan la torre
     cfg, windows = plan_windows(mask, W, H)
 
-    # 4. Detección: centros producidos por la corrida de fusión y anotación manual
+    # 4. Detección: centros del detector de la expo y anotación manual
     ann = pd.read_json(CENTERS, lines=True)
     ann = ann[ann.file_name.map(lambda f: Path(f).name) == photo]
     manual = ann.iloc[0].objects["center"] if len(ann) else []
@@ -237,7 +244,7 @@ def main(photo: str) -> None:
         mascara=segmentation_info(mask, windows),
         recortes=dict(ventana=cfg.window, paso=cfg.stride, ventanas=windows,
                       ejemplo=dict(src="data/recorte.jpg", x0=x0, y0=y0, w=ww, h=wh)),
-        deteccion=dict(umbral=confidence, umbral_minimo=confidence, centros=[[round(x, 1), round(y, 1), round(c, 3)]
+        deteccion=dict(modelo=DETECTOR, umbral=DET_CONF, umbral_minimo=DET_CONF, centros=[[round(x, 1), round(y, 1), round(c, 3)]
                                               for x, y, c in det[["x", "y", "confidence"]].to_numpy()],
                        manual=[[round(x, 1), round(y, 1)] for x, y in manual]),
         nube=dict(xyz=r3(xyz), rgb=rgb.ravel().tolist(), puntos=n_cloud),
@@ -248,14 +255,11 @@ def main(photo: str) -> None:
                      detecciones=len(all_det), ubicadas=int((hits.status == "ok").sum()),
                      danos=len(dam), confirmados=int(dam.confirmado.sum())),
     )
-    viewer = FUSION / "visor/index.html"
-    if viewer.is_file():
-        data["fusion"]["visor"] = "../" + viewer.relative_to(ROOT).as_posix()
+    cams_near = np.array([c for c in cams if np.hypot(c[0], c[1]) < 4.5])
+    render_tower(xyz, rgb / 255, dam_xyz, dam.confirmado.to_numpy(bool), cams_near)
     (DATA / "data.js").write_text("window.DATA = " + json.dumps(data, separators=(",", ":")) + ";\n",
                                   encoding="utf-8")
     shutil.copy(Path(plotly.__file__).parent / "package_data/plotly.min.js", OUT / "vendor/plotly.min.js")
-    cams_near = np.array([c for c in cams if np.hypot(c[0], c[1]) < 4.5])
-    render_tower(xyz, rgb / 255, dam_xyz, dam.confirmado.to_numpy(bool), cams_near)
     print(f"Listo: {photo} | {len(det)} centros | {len(xyz):,} puntos de nube | "
           f"{(DATA / 'data.js').stat().st_size / 1e6:.1f} MB de datos")
 
@@ -263,7 +267,11 @@ def main(photo: str) -> None:
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--photo", default="DJI_20261008114039_0228_D.JPG")
+    ap.add_argument("--device", default="cpu", help="dispositivo para la detección de centros")
     ap.add_argument("--solo-segmentacion", action="store_true",
                     help="rehace solo la máscara y las ventanas sobre el data.js existente")
     args = ap.parse_args()
-    (update_segmentation if args.solo_segmentacion else main)(args.photo)
+    if args.solo_segmentacion:
+        update_segmentation(args.photo)
+    else:
+        main(args.photo, args.device)

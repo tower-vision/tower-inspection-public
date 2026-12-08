@@ -96,7 +96,7 @@ def load_scene(raw: Path, recon: Path) -> Scene:
 
 
 def load_or_detect(
-    scene: Scene, weights: Path, out: Path, conf: float, merge_px: float
+    scene: Scene, weights: Path, out: Path, conf: float, merge_px: float, *, device: str = "cpu"
 ) -> pd.DataFrame:
     """Reutiliza centros cuando coinciden el checkpoint, las fotos y la configuración."""
     from src.cropping import Cropper
@@ -147,6 +147,8 @@ def load_or_detect(
                 str(conf),
                 "--merge-radius",
                 str(merge_px),
+                "--device",
+                device,
             ],
             cwd=Path(__file__).resolve().parents[2],
             check=True,

@@ -16,6 +16,7 @@ def main() -> None:
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--confidence", type=float, required=True)
     parser.add_argument("--merge-radius", type=float, required=True)
+    parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
 
     import pandas as pd
@@ -25,7 +26,7 @@ def main() -> None:
     from src.models.center_detection.inference import detect_centers, load_detector
 
     photos = json.loads(args.photos.read_text(encoding="utf-8"))
-    model, cropper = load_detector(args.weights), Cropper()
+    model, cropper = load_detector(args.weights, device=args.device), Cropper()
     detections = pd.concat(
         [
             detect_centers(

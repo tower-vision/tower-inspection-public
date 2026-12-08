@@ -424,7 +424,9 @@ const STEPS = [
   {
     nav: "Detección", kicker: "DETECCIÓN",
     title: "Encontrar cada desprendimiento",
-    lead: "Una red neuronal marca el centro de cada desprendimiento de pintura y le asigna una confianza. Vos elegís cuán segura tiene que estar.",
+    lead: D.deteccion.modelo === "resnet18_t01_t04_100_real_100_edited"
+      ? "El detector de centros se entrenó con 100 fotos reales y otras 100 fotos reales editadas con daños sintéticos. Ajustá el umbral para explorar sus detecciones."
+      : "Una red neuronal marca el centro de cada desprendimiento de pintura y le asigna una confianza. Vos elegís cuán segura tiene que estar.",
     hint: "Mové el umbral o tocá un punto para ampliarlo",
     render() {
       stage.dataset.view = "photo";
@@ -597,6 +599,7 @@ function setTourMode(manual) {
   manualTour = manual;
   localStorage.setItem("tv-avance", manual ? "manual" : "auto");
   document.querySelectorAll("#mode-switch [data-mode]").forEach((b) => b.setAttribute("aria-pressed", String((b.dataset.mode === "manual") === manual)));
+  if (manual || !autoTimer) poke();
   scheduleTour();
 }
 function scheduleTour() {
@@ -719,13 +722,15 @@ document.addEventListener("keydown", (e) => {
 
 function stopAuto() { clearInterval(autoTimer); autoTimer = null; }
 function startAuto() {
+  idleTimer = null;
+  if (manualTour) return;
   autoTimer = setInterval(() => go((current + 1) % STEPS.length), AUTO_MS);
   go(0);
 }
 function poke() {
   if (autoTimer) stopAuto();
   clearTimeout(idleTimer);
-  idleTimer = setTimeout(startAuto, IDLE_MS);
+  idleTimer = manualTour ? null : setTimeout(startAuto, IDLE_MS);
 }
 ["pointerdown", "keydown", "wheel"].forEach((ev) => document.addEventListener(ev, poke, { capture: true }));
 
