@@ -1,0 +1,45 @@
+base: base.yaml
+
+hugging_face:
+  repo_id: tower-vision/tower-data
+  manifest: synthetic/center_detection/mathi/diversa_3000/metadata_center.jsonl
+
+common:
+  patience: 20
+  balance_towers: false
+
+experiments:
+  - name: resnet18_baseline
+    synthetic_count: 0
+
+  - name: resnet18_sinteticas_300
+    synthetic_count: 300
+
+  - name: resnet18_sinteticas_1000
+    synthetic_count: 1000
+
+  - name: resnet18_sinteticas_3000
+    synthetic_count: 3000
+
+  - name: resnet18_sinteticas_1000_layer3
+    synthetic_count: 1000
+    backbone_mode: layer3
+
+  - name: resnet18_sinteticas_1000_aumentacion_fuerte
+    synthetic_count: 1000
+    augmentations:
+      HorizontalFlip:
+        p: 0.5
+      Affine:
+        rotate: [-20, 20]
+        translate_percent: [-0.12, 0.12]
+        scale: [0.75, 1.35]
+        keep_ratio: true
+        fill: [114, 114, 114]
+        p: 0.8
+      ColorJitter:
+        brightness: 0.28
+        contrast: 0.28
+        saturation: 0.25
+        hue: 0.04
+        p: 0.8

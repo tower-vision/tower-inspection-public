@@ -14,6 +14,7 @@ from torchvision.models import (
 )
 from torchvision.transforms.functional import normalize, to_tensor
 
+from src.cropping import Cropper
 from src.preprocessing.center_detection.split import load_center_regions
 from src.utils.points import match_points
 
@@ -242,12 +243,14 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         merge_radius: float = 4.0,
         imgsz: int | None = None,
         device: str | None = None,
+        cropper: Cropper | None = None,
     ) -> dict[str, float]:
         """Evalúa un split del JSONL mediante matching uno a uno.
 
         Ambos radios se expresan en píxeles de la imagen original. La precisión,
         el recall y F1 se calculan con los totales del split. Sin aciertos, las
-        distancias se devuelven como NaN.
+        distancias se devuelven como NaN. Con cropper, fusiona los votos de las
+        ventanas a resolución original antes de evaluar cada foto.
         """
         annotations = load_center_regions(data, split)
         if device is not None:
@@ -259,6 +262,7 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
             merge_radius=merge_radius,
             imgsz=imgsz,
             ignore_regions=[row.ignore_regions for row in annotations],
+            cropper=cropper,
         )
 
     def _evaluate_samples(
@@ -270,6 +274,7 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         merge_radius: float,
         imgsz: int | None,
         ignore_regions: list[np.ndarray] | None = None,
+        cropper: Cropper | None = None,
     ) -> dict[str, float]:
         """Calcula métricas sobre las muestras ya cargadas de un split."""
         tp = fp = fn = 0
@@ -277,10 +282,18 @@ class CenterVotingDetector(nn.Module, BaseCenterDetector):
         modes = [(module, module.training) for module in self.modules()]
         try:
             for index, (image, truth) in enumerate(samples):
-                predictions = self.predict(
-                    image, confidence, merge_radius=merge_radius, imgsz=imgsz
-                )
-                centers = [prediction.center for prediction in predictions]
+                if cropper is None:
+                    predictions = self.predict(
+                        image, confidence, merge_radius=merge_radius, imgsz=imgsz
+                    )
+                    centers = [prediction.center for prediction in predictions]
+                else:
+                    from .inference import detect_centers
+
+                    detections = detect_centers(
+                        self, image, cropper, confidence, merge_radius
+                    )
+                    centers = detections[["x", "y"]].to_numpy()
                 result = match_points(centers, truth, match_radius)
                 tp += result["tp"]
                 fp += result["fp"]
