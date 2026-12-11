@@ -1012,14 +1012,41 @@ async function sceneRay(t, f) {
   tags.forEach((el) => (el.style.opacity = el.dataset.inside === "1" ? 1 : 0));
   await wait(1600, t);
   tags.forEach((el) => el.remove());
-  // De vuelta a la foto, sin la nube: la ronda sigue desde ahí con este mismo visor.
-  await tween(1100, t, (e) => {
-    const cam = camLerp(camZ, c0, e);
-    S.opts.cloud = 1 - e; S.candAlpha = 1 - e; S.beam.alpha = 1 - e; q.scale(lerp(2.2, 1, e));
-    S.opts.occlude = cut(1 - e); S.opts.maxPoint = lerp(4, 20, e);
-    S.draw(cam);
-  });
-  S.beam = null; S.cands = []; S.opts = {};
+  // De vuelta a la foto: el mismo pase que en la Torre, pero al revés. La cámara vuelve a
+  // la pose de la foto ya acercada sobre el daño, mientras la nube toma los colores de la
+  // foto y el cuadro se cierra sobre su marco; en el primer plano la nube se vuelve foto y,
+  // sin detenerse, el encuadre se abre hasta la foto entera. La foto queda oculta mientras
+  // la cámara cruza su plano (si no, se vería gigante un instante).
+  const Wc = S.r.canvas.width, img = await q.loaded;
+  if (img && !S.painted) { S.r.paintFromPhoto(img, S.view0); S.painted = true; }
+  const sm = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+  const ZOOM = 2.8, ptZoom = 2.1 / Math.sqrt(ZOOM), [u, v] = S.r.project(c0, S.P);
+  const zoomCam = (z) => {                                         // como en la Torre: la cámara quieta, f crece y el daño va al centro
+    const kz = lerp(1, ZOOM, z);
+    return { R: c0.R, C: c0.C, f: c0.f * kz, px: lerp(u, c0.px, z) - kz * (u - c0.px), py: lerp(v, c0.py, z) - kz * (v - c0.py) };
+  };
+  const cz = zoomCam(1), BACK = 0.6;                               // fracción del tiempo que dura la vuelta
+  S.opts.rect = [0, 0, Wc, H];
+  await tween(3400, t, (s) => {
+    q.alpha = s < BACK - 0.1 ? 1 - sm(0, 0.12, s) : sm(BACK - 0.08, BACK + 0.12, s);   // la foto aparece alrededor del máximo zoom
+    q.scale(s < 0.3 ? 2.2 : 1);
+    if (s <= BACK) {                                               // volviendo a la pose, acercada sobre el daño
+      const e = easeInOut(s / BACK);
+      S.candAlpha = 1 - e; S.beam.alpha = 1 - e;
+      S.opts.occlude = cut(1 - e); S.opts.maxPoint = lerp(4, 20, e);
+      if (S.painted) S.opts.mix = 1 - e;
+      const rect = [lerp(0, rp[0], e), lerp(0, rp[1], e), lerp(Wc, rp[2], e), lerp(H, rp[3], e)];
+      S.opts.rect = rect; S.opts.clip = rect; S.opts.scale = lerp(1.2, ptZoom, e);
+      S.draw(camLerp(camZ, cz, e));
+      return;
+    }
+    const z = 1 - easeInOut((s - BACK) / (1 - BACK));             // se abre el encuadre hasta la foto entera
+    S.opts.scale = lerp(2.1, ptZoom, z);
+    S.draw(zoomCam(z));
+  }, (s) => s);
+  // Ya solo se ve la foto (llena el cuadro y tapa la nube): se apaga la nube sin que se note.
+  S.beam = null; S.cands = []; q.alpha = 1;
+  S.opts = { clip: S.rectPx };
   S.draw(c0);
   formula("");
   carry3D = { S, f };
@@ -1039,7 +1066,8 @@ async function sceneOrbit(t, f) {
   await S.quads[0].loaded;
   alive(t);
   if (!kept) await tween(350, t, (e) => { S.quads[0].alpha = e; S.dot0 = e; S.draw(); });
-  await tween(200, t, (e) => { S.dotAlpha = e; S.dot0 = 1; S.dotPos = S.P; S.draw(); });
+  if (kept) { S.dotAlpha = 1; S.dot0 = 1; S.dotPos = S.P; }        // viene del Rayo: sigue sin pausa
+  else await tween(200, t, (e) => { S.dotAlpha = e; S.dot0 = 1; S.dotPos = S.P; S.draw(); });
   const note = put(box("f-note", `<b>${n}</b> fotos del mismo desprendimiento, cada una en su pose`), FUS_RECT[0], FUS_RECT[1] + FUS_RECT[3] + 14);
   anim(note, [{ opacity: 0 }, { opacity: 1 }], { duration: 400 }, t);
 
@@ -1050,17 +1078,21 @@ async function sceneOrbit(t, f) {
   const fO = (0.42 * H * rO) / (rRef * 1.25);                     // entra todo el anillo de cámaras
   const lift = 0.5 * S.sph.reduce((m, v) => m + v.r * Math.sin(v.el), 0) / S.sph.length;   // las cámaras están más arriba que el daño
   const smooth = (a, b, x) => { const u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); };
+  // Distancia y zoom en escala geométrica: la foto se achica a ritmo parejo. Con lerp
+  // lineal casi todo el alejamiento caía en el primer instante y se veía como un salto.
+  const geo = (a, b, u) => a * Math.pow(b / a, u);
   let told = false;
-  await tween(5200, t, (s) => {
-    const out = smooth(0, 0.2, s) * (1 - smooth(0.8, 1, s));       // 0 en la foto, 1 en la órbita
-    const az = s0.az + 2 * Math.PI * easeInOut(s), el = lerp(s0.el, elO, out), rr = lerp(s0.r, rO, out);
+  await tween(6000, t, (s) => {
+    const out = smooth(0, 0.3, s) * (1 - smooth(0.75, 1, s));      // 0 en la foto, 1 en la órbita
+    const az = s0.az + 2 * Math.PI * easeInOut(s), el = lerp(s0.el, elO, out), rr = geo(s0.r, rO, out);
     const C = [P[0] + rr * Math.cos(el) * Math.cos(az), P[1] + rr * Math.cos(el) * Math.sin(az), P[2] + rr * Math.sin(el)];
     const q = Fusion3D.slerp(q0, Fusion3D.toQuat(Fusion3D.lookAt(C, [P[0], P[1], P[2] + lift * out])), out);
     const appear = smooth(0.04, 0.18, s), show = appear * (1 - smooth(0.8, 0.94, s));   // rayos y ejes se van al volver
     // Al volver, el cuadro se cierra sobre el marco de la foto original: las demás fotos
     // siguen ahí mientras la cámara se acerca y quedan afuera del marco, sin esfumarse.
-    const shut = 1 - smooth(0.8, 1, s), W = S.r.canvas.width, r0 = S.rectPx;
-    S.opts.clip = s > 0.5 ? [lerp(r0[0], 0, shut), lerp(r0[1], 0, shut), lerp(r0[2], W, shut), lerp(r0[3], H, shut)] : null;
+    // Al salir pasa lo mismo al revés: el cuadro se abre desde el marco de la foto.
+    const shut = s > 0.5 ? 1 - smooth(0.75, 1, s) : smooth(0, 0.28, s), W = S.r.canvas.width, r0 = S.rectPx;
+    S.opts.clip = [lerp(r0[0], 0, shut), lerp(r0[1], 0, shut), lerp(r0[2], W, shut), lerp(r0[3], H, shut)];
     // De lejos las fotos se agrandan para que se vean, pero las cámaras que pasan cerca
     // se achican según su distancia: así no tapan a las demás (y ninguna desaparece).
     S.quads.forEach((qd, i) => {
@@ -1076,7 +1108,7 @@ async function sceneOrbit(t, f) {
     S.sphereAlpha = smooth(0.38, 0.5, s) * (1 - smooth(0.78, 0.9, s));
     S.dotAlpha = Math.max(1 - appear, merge); S.dotPos = merge > 0.5 ? S.F : S.P;
     if (s > 0.42 && !told) { told = true; caption(...groupCaption(fu)); }
-    S.draw({ R: Fusion3D.fromQuat(q), C, f: lerp(c0.f, fO, out), px: c0.px, py: c0.py });
+    S.draw({ R: Fusion3D.fromQuat(q), C, f: geo(c0.f, fO, out), px: c0.px, py: c0.py });
   }, (s) => s);
   S.quads.forEach((qd, i) => { if (i) qd.alpha = 0; });          // ya quedaron afuera del marco
   S.opts.clip = S.rectPx;
@@ -1165,11 +1197,30 @@ async function sceneRecon(t, f) {
   anim(label, [{ opacity: 0 }, { opacity: 1 }], { duration: 500 }, t);
   // El giro arranca de a poco, así no hay tirón al terminar el alejamiento.
   await tween(9000, t, (e) => { const o = orbit(a0 + e * 2.1); S.draw({ ...o, f: fEnd, px: c0.px, py: H / 2 }); }, (s) => 1 - Math.cos(s * Math.PI / 2));
-  // Y sigue girando sin cortar, a la misma velocidad con la que terminó el arranque, hasta
-  // que se cambie de capítulo o se vuelva al fichero.
+  // Y sigue girando sin cortar, a la misma velocidad con la que terminó el arranque. Con el
+  // bucle activado, al completar media vuelta el recorrido vuelve a empezar desde la
+  // segmentación; si no, gira hasta que se cambie de capítulo o se vuelva al fichero.
   const speed = 2.1 * Math.PI / 2 / 9000;                          // rad por ms al final del arranque
-  for (let az = a0 + 2.1; ; az += speed * 9000)
-    await tween(9000, t, (e) => { const o = orbit(az + e * speed * 9000); S.draw({ ...o, f: fEnd, px: c0.px, py: H / 2 }); }, (s) => s);
+  const spin = (az, ms) => tween(ms, t, (e) => { const o = orbit(az + e * speed * ms); S.draw({ ...o, f: fEnd, px: c0.px, py: H / 2 }); }, (s) => s);
+  const halfMs = Math.PI / speed;                                  // lo que tarda media vuelta a esta velocidad
+  let az = a0 + 2.1;
+  await spin(az, (Math.PI - 2.1) / speed); az = a0 + Math.PI;      // completa la primera media vuelta
+  for (;;) {
+    if (looping) return restartLoop(t);
+    await spin(az, halfMs); az += Math.PI;
+  }
+}
+
+/* Bucle: el escenario se esfuma y el recorrido arranca de nuevo desde la segmentación. */
+async function restartLoop(t) {
+  const out = stage.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 700, easing: "ease", fill: "forwards" });
+  await out.finished.catch(() => {});
+  if (t !== token) { out.cancel(); throw ABORT; }                  // se salió o se saltó de capítulo durante el fundido
+  play(0);                                                        // corta este recorrido (cambia el token) y arranca otro
+  const back = stage.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 500, easing: "ease" });
+  out.cancel();                                                   // el fundido de entrada toma el control de la opacidad
+  back.finished.catch(() => {});
+  alive(t);                                                       // este recorrido termina acá
 }
 
 const STAGES = ["Segmentación", "Recortes", "Detección", "De 2D a 3D"];
@@ -1359,6 +1410,14 @@ $("#film-prev").onclick = () => stepChapter(-1);
 $("#film-next").onclick = () => stepChapter(1);
 setManual(manual);
 $("#film-exit").onclick = stopFilm;
+let looping = localStorage.getItem("tv-bucle") === "1";          // al terminar 2D → 3D, vuelve a empezar
+function setLooping(on) {
+  looping = on;
+  localStorage.setItem("tv-bucle", on ? "1" : "0");
+  $("#film-loop").setAttribute("aria-pressed", String(on));
+}
+setLooping(looping);
+$("#film-loop").onclick = () => setLooping(!looping);
 $("#film-pause").onclick = () => {
   if ($("#film-pause").textContent === "Repetir") { setPaused(false); play(0); $("#film-pause").textContent = "Pausa"; }
   else setPaused(!paused);

@@ -225,3 +225,5 @@
 .film-arrow.ready { animation: arrow-ready 1.4s ease-in-out infinite; }
 @keyframes arrow-ready { 50% { box-shadow: 0 0 0 .6rem color-mix(in srgb, var(--accent) 28%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .film-arrow.ready { animation: none; } }
+/* Bucle activado: el botón queda marcado con el color de acento. */
+.film-btn[aria-pressed="true"], .film-btn[aria-pressed="true"]:hover { color: var(--accent-ink); background: var(--accent); border-color: var(--accent); }
