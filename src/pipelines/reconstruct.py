@@ -8,7 +8,9 @@ from typing import Any
 import pycolmap
 from tqdm import tqdm
 
+from src.reconstruction.exif import exif_camera, read_gps, skip_equirectangular
 from src.reconstruction.sfm import (
+    align_to_gps,
     export_models,
     extract_features,
     incremental_mapping,
@@ -45,12 +47,21 @@ def reconstruct(
     max_num_features: int = 8192,
     num_threads: int = -1,
     sequential_overlap: int = 10,
+    intrinsics: str = "auto",
+    refine_focal_length: bool = True,
+    refine_extra_params: bool = True,
+    exclude_equirectangular: bool = False,
+    spatial_max_neighbors: int = 40,
+    spatial_max_distance: float = 60.0,
+    gps_align: bool = False,
+    gps_max_error: float = 5.0,
 ) -> Path:
     """
     Reconstruye una nube dispersa mediante SfM en CPU.
 
     Escribe enlaces a fotos, inventario, base COLMAP, submodelos, nube PLY y poses de
-    cámaras. El resultado tiene escala arbitraria y no usa restricciones GPS.
+    cámaras. Sin gps_align el resultado tiene escala arbitraria; con gps_align queda en
+    metros, alineado al GPS del dron.
 
     Args:
         image_dirs (list[Path | str]): Carpetas de fotos originales; las rutas relativas
@@ -67,6 +78,20 @@ def reconstruct(
         num_threads (int): Número de hilos de COLMAP; -1 usa la selección automática.
         sequential_overlap (int): Número de imágenes vecinas a comparar en modo
             sequential.
+        intrinsics (str): auto deja que COLMAP agrupe cámaras y lea la focal; exif
+            crea una cámara por modelo, resolución y zoom con la focal calculada del
+            EXIF de cada foto.
+        refine_focal_length (bool): Si False, el bundle adjustment fija la focal
+            inicial.
+        refine_extra_params (bool): Si False, fija la distorsión radial inicial.
+        exclude_equirectangular (bool): Excluye panoramas equirectangulares según su
+            XMP, porque no siguen el modelo pinhole.
+        spatial_max_neighbors (int): Vecinas por foto con matcher spatial.
+        spatial_max_distance (float): Distancia máxima en metros entre fotos que se
+            comparan con matcher spatial.
+        gps_align (bool): Si True, alinea los submodelos al GPS del dron y deja la
+            nube y las cámaras en metros, en un sistema local este-norte-arriba.
+        gps_max_error (float): Error en metros tolerado por foto al alinear al GPS.
 
     Returns:
         Path: Ruta absoluta al summary.json con configuración, rutas y métricas.
@@ -81,12 +106,21 @@ def reconstruct(
         )
     if any(output_dir.is_relative_to(folder) for folder in image_dirs):
         raise ValueError("La salida no puede estar dentro de una carpeta de entrada.")
-    if matcher not in {"exhaustive", "sequential"}:
-        raise ValueError("matcher debe ser exhaustive o sequential.")
+    if intrinsics not in {"auto", "exif"}:
+        raise ValueError("intrinsics debe ser auto o exif.")
+    if matcher not in {"exhaustive", "sequential", "spatial"}:
+        raise ValueError("matcher debe ser exhaustive, sequential o spatial.")
+    for name, value in {
+        "spatial_max_distance": spatial_max_distance,
+        "gps_max_error": gps_max_error,
+    }.items():
+        if not isinstance(value, (int, float)) or value <= 0:
+            raise ValueError(f"{name} debe ser un número positivo.")
     for name, value in {
         "max_image_size": max_image_size,
         "max_num_features": max_num_features,
         "sequential_overlap": sequential_overlap,
+        "spatial_max_neighbors": spatial_max_neighbors,
     }.items():
         if type(value) is not int or value < 1:
             raise ValueError(f"{name} debe ser un entero positivo.")
@@ -107,8 +141,23 @@ def reconstruct(
         mininterval=1.0,
         bar_format="{desc} |{bar:15}| {n_fmt}/{total_fmt} etapas [{elapsed}]",
     ) as progress:
-        manifest = prepare_images(image_dirs, images_dir, max_images)
+        manifest = prepare_images(
+            image_dirs,
+            images_dir,
+            max_images,
+            skip=skip_equirectangular if exclude_equirectangular else None,
+        )
         _write_json(manifest_path, manifest)
+        camera_groups = None
+        if intrinsics == "exif":
+            groups: dict[str, dict[str, Any]] = {}
+            for photo in manifest["images"]:
+                camera = exif_camera(Path(photo["source"]))
+                group = groups.setdefault(
+                    camera["key"], {**camera, "image_names": []}
+                )
+                group["image_names"].append(photo["name"])
+            camera_groups = [groups[key] for key in sorted(groups)]
         summary = {
             "status": "prepared",
             "pycolmap_version": pycolmap.__version__,
@@ -121,15 +170,30 @@ def reconstruct(
                 "max_num_features": max_num_features,
                 "num_threads": num_threads,
                 "sequential_overlap": sequential_overlap,
+                "spatial_max_neighbors": spatial_max_neighbors,
+                "spatial_max_distance": spatial_max_distance,
+                "gps_align": gps_align,
+                "gps_max_error": gps_max_error,
             },
             "sfm": {
-                "camera_mode": "AUTO",
+                "camera_mode": "AUTO" if intrinsics == "auto" else "EXIF_GROUPS",
                 "camera_model": "SIMPLE_RADIAL",
+                "intrinsics": intrinsics,
+                "exclude_equirectangular": exclude_equirectangular,
+                "exif_cameras": [
+                    {
+                        key: value
+                        for key, value in group.items()
+                        if key != "image_names"
+                    }
+                    | {"num_images": len(group["image_names"])}
+                    for group in camera_groups or []
+                ],
                 "device": "cpu",
-                "georeferenced": False,
+                "georeferenced": gps_align,
                 "use_prior_position": False,
-                "refine_focal_length": True,
-                "refine_extra_params": True,
+                "refine_focal_length": refine_focal_length,
+                "refine_extra_params": refine_extra_params,
                 "refine_principal_point": False,
                 "min_model_size": 3,
                 "random_seed": 0,
@@ -156,6 +220,7 @@ def reconstruct(
             max_image_size=max_image_size,
             max_num_features=max_num_features,
             num_threads=num_threads,
+            camera_groups=camera_groups,
         )
         summary["database"] = imported
         expected = {image["name"]: image for image in manifest["images"]}
@@ -188,13 +253,20 @@ def reconstruct(
             matcher=matcher,
             num_threads=num_threads,
             sequential_overlap=sequential_overlap,
+            spatial_max_neighbors=spatial_max_neighbors,
+            spatial_max_distance=float(spatial_max_distance),
         )
         summary["status"] = "matched"
         _write_json(summary_path, summary)
         progress.set_description_str("Reconstruyendo", refresh=False)
         progress.update(1)
         models = incremental_mapping(
-            database_path, images_dir, sparse_dir, num_threads=num_threads
+            database_path,
+            images_dir,
+            sparse_dir,
+            num_threads=num_threads,
+            refine_focal_length=refine_focal_length,
+            refine_extra_params=refine_extra_params,
         )
         if not models:
             summary["status"] = "no_model"
@@ -209,6 +281,15 @@ def reconstruct(
             )
         progress.set_description_str("Exportando resultados", refresh=False)
         progress.update(1)
+        if gps_align:
+            gps = {
+                photo["name"]: position
+                for photo in manifest["images"]
+                if (position := read_gps(Path(photo["source"]))) is not None
+            }
+            summary["gps_alignment"] = align_to_gps(models, gps, float(gps_max_error))
+            if not any(m["aligned"] for m in summary["gps_alignment"]["models"]):
+                logging.warning("Ningún submodelo pudo alinearse al GPS.")
         result = export_models(models, sparse_dir, ply_path, len(expected))
         summary["reconstruction"] = result
         summary["status"] = "completed"

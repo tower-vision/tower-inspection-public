@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import re
+from collections.abc import Callable
 from os.path import relpath
 from pathlib import Path
 from typing import Any
@@ -36,7 +37,10 @@ def write_image(path: Path, image, jpeg_quality=95) -> None:
 
 
 def prepare_images(
-    image_dirs: list[Path], images_dir: Path, max_images: int | None = None
+    image_dirs: list[Path],
+    images_dir: Path,
+    max_images: int | None = None,
+    skip: Callable[[Path], str | None] | None = None,
 ) -> dict[str, Any]:
     """
     Enlaza fotografías originales únicas y genera su inventario.
@@ -53,6 +57,8 @@ def prepare_images(
             enlaces relativos.
         max_images (int | None): Máximo positivo de fotos tras validar y deduplicar;
             None selecciona todas.
+        skip (Callable[[Path], str | None] | None): Filtro opcional que devuelve el
+            motivo para excluir una foto válida o None para conservarla.
 
     Returns:
         dict[str, Any]: Inventario con conteos, fotos seleccionadas (origen, hash,
@@ -109,6 +115,10 @@ def prepare_images(
         except (UnidentifiedImageError, OSError, SyntaxError) as exc:
             logging.warning("Imagen inválida %s: %s", path, exc)
             excluded.append({"source": str(path), "reason": f"invalid_image: {exc}"})
+            continue
+        reason = skip(path) if skip is not None else None
+        if reason is not None:
+            excluded.append({"source": str(path), "reason": reason})
             continue
         with path.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()

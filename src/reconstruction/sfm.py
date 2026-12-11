@@ -33,11 +33,14 @@ def extract_features(
     max_image_size: int,
     max_num_features: int,
     num_threads: int,
+    camera_groups: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """
     Extrae SIFT en CPU y audita las imágenes y cámaras importadas.
 
-    Usa el modo de cámaras AUTO y el modelo SIMPLE_RADIAL.
+    Usa el modelo SIMPLE_RADIAL. Sin camera_groups, COLMAP agrupa las cámaras en modo
+    AUTO y toma la focal inicial del EXIF. Con camera_groups, crea una cámara por grupo
+    con los parámetros indicados.
 
     Args:
         database_path (Path): Ruta a la base de datos de COLMAP donde se guardan las
@@ -47,6 +50,8 @@ def extract_features(
             características.
         max_num_features (int): Máximo de características SIFT por imagen.
         num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
+        camera_groups (list[dict[str, Any]] | None): Grupos con image_names y params
+            [f, cx, cy, k]; entre todos deben cubrir cada imagen una sola vez.
 
     Returns:
         dict[str, Any]: Conteos y listas de cámaras e imágenes, con dimensiones,
@@ -59,14 +64,27 @@ def extract_features(
     extraction.max_image_size = max_image_size
     extraction.sift.max_num_features = max_num_features
     extraction.num_threads = num_threads
-    pycolmap.extract_features(
-        database_path=database_path,
-        image_path=images_dir,
-        camera_mode=pycolmap.CameraMode.AUTO,
-        reader_options=reader,
-        extraction_options=extraction,
-        device=pycolmap.Device.cpu,
-    )
+    if camera_groups is None:
+        pycolmap.extract_features(
+            database_path=database_path,
+            image_path=images_dir,
+            camera_mode=pycolmap.CameraMode.AUTO,
+            reader_options=reader,
+            extraction_options=extraction,
+            device=pycolmap.Device.cpu,
+        )
+    for group in camera_groups or []:
+        # Cada llamada en modo SINGLE crea una cámara nueva con los parámetros dados.
+        reader.camera_params = ",".join(f"{value:.6f}" for value in group["params"])
+        pycolmap.extract_features(
+            database_path=database_path,
+            image_path=images_dir,
+            image_names=group["image_names"],
+            camera_mode=pycolmap.CameraMode.SINGLE,
+            reader_options=reader,
+            extraction_options=extraction,
+            device=pycolmap.Device.cpu,
+        )
     with pycolmap.Database.open(database_path) as database:
         cameras = {camera.camera_id: camera for camera in database.read_all_cameras()}
         images = sorted(database.read_all_images(), key=lambda image: image.name)
@@ -102,21 +120,30 @@ def extract_features(
 
 
 def match_features(
-    database_path: Path, matcher: str, num_threads: int, sequential_overlap: int
+    database_path: Path,
+    matcher: str,
+    num_threads: int,
+    sequential_overlap: int,
+    spatial_max_neighbors: int = 40,
+    spatial_max_distance: float = 60.0,
 ) -> None:
     """
     Empareja características y verifica su geometría en CPU.
 
     Guarda las correspondencias en la base. Lanza ValueError para un matcher distinto de
-    exhaustive o sequential.
+    exhaustive, sequential o spatial, o si spatial no encuentra posiciones GPS.
 
     Args:
         database_path (Path): Base COLMAP que contiene imágenes y características SIFT.
         matcher (str): exhaustive compara todos los pares; sequential compara imágenes
-            vecinas.
+            vecinas; spatial compara cada foto con las más cercanas según el GPS que
+            COLMAP lee del EXIF al importar.
         num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
         sequential_overlap (int): Número de vecinas a comparar en modo sequential, sin
             detección de bucles.
+        spatial_max_neighbors (int): Máximo de vecinas por foto en modo spatial.
+        spatial_max_distance (float): Distancia máxima en metros entre fotos que se
+            comparan en modo spatial, incluida la altura.
 
     Returns:
         None: No devuelve ningún valor.
@@ -140,15 +167,35 @@ def match_features(
             pairing_options=pairing,
             device=pycolmap.Device.cpu,
         )
+    elif matcher == "spatial":
+        with pycolmap.Database.open(database_path) as database:
+            if database.num_pose_priors() == 0:
+                raise ValueError("Las fotos no tienen GPS: no se puede usar spatial.")
+        pairing = pycolmap.SpatialPairingOptions()
+        pairing.max_num_neighbors = spatial_max_neighbors
+        pairing.max_distance = spatial_max_distance
+        # El dron recorre la torre en altura: la distancia vertical también cuenta.
+        pairing.ignore_z = False
+        pycolmap.match_spatial(
+            database_path=database_path,
+            matching_options=matching,
+            pairing_options=pairing,
+            device=pycolmap.Device.cpu,
+        )
     else:
         raise ValueError(f"Matcher desconocido: {matcher}")
 
 
 def incremental_mapping(
-    database_path: Path, images_dir: Path, sparse_dir: Path, num_threads: int
+    database_path: Path,
+    images_dir: Path,
+    sparse_dir: Path,
+    num_threads: int,
+    refine_focal_length: bool = True,
+    refine_extra_params: bool = True,
 ) -> dict[int, pycolmap.Reconstruction]:
     """
-    Reconstruye submodelos y refina focal y distorsión sin usar GPS.
+    Reconstruye submodelos sin usar GPS, refinando o fijando focal y distorsión.
 
     Ejecuta en CPU, permite múltiples modelos y requiere al menos tres imágenes por
     modelo. Fija la semilla en 0 y conserva el punto principal.
@@ -159,6 +206,9 @@ def incremental_mapping(
         images_dir (Path): Carpeta de las imágenes que referencia la base.
         sparse_dir (Path): Carpeta donde se guardan los submodelos dispersos.
         num_threads (int): Número de hilos; -1 usa la selección automática de COLMAP.
+        refine_focal_length (bool): Si False, el bundle adjustment conserva la focal
+            inicial de cada cámara.
+        refine_extra_params (bool): Si False, conserva la distorsión radial inicial.
 
     Returns:
         dict[int, pycolmap.Reconstruction]: Reconstrucciones indexadas por identificador
@@ -170,8 +220,8 @@ def incremental_mapping(
     options.num_threads = num_threads
     options.random_seed = 0
     options.ba_use_gpu = False
-    options.ba_refine_focal_length = True
-    options.ba_refine_extra_params = True
+    options.ba_refine_focal_length = refine_focal_length
+    options.ba_refine_extra_params = refine_extra_params
     options.ba_refine_principal_point = False
     options.use_prior_position = False
     sparse_dir.mkdir(parents=True, exist_ok=True)
@@ -181,6 +231,87 @@ def incremental_mapping(
         output_path=sparse_dir,
         options=options,
     )
+
+
+def align_to_gps(
+    models: dict[int, pycolmap.Reconstruction],
+    gps: dict[str, tuple[float, float, float]],
+    max_error: float,
+) -> dict[str, Any]:
+    """
+    Lleva cada submodelo a metros en un sistema local este-norte-arriba (ENU).
+
+    El origen es la mediana de las posiciones GPS de todas las fotos. Estima por RANSAC
+    la similitud entre centros de cámara y GPS y la aplica en el lugar. Un submodelo sin
+    al menos tres fotos con GPS o sin solución conserva su escala arbitraria.
+
+    Args:
+        models (dict[int, pycolmap.Reconstruction]): Submodelos que se transforman.
+        gps (dict[str, tuple[float, float, float]]): Latitud, longitud y altitud por
+            nombre de imagen en la base.
+        max_error (float): Distancia máxima en metros para contar una cámara como
+            inlier; absorbe el error del GPS del dron.
+
+    Returns:
+        dict[str, Any]: Origen ENU y, por submodelo, escala aplicada, extensión del GPS
+            en este, norte y arriba, y error entre centros alineados y GPS.
+    """
+    names = sorted(gps)
+    lat_lon_alt = np.array([gps[name] for name in names])
+    origin = np.median(lat_lon_alt, axis=0)
+    enu = pycolmap.GPSTransform().ellipsoid_to_enu(lat_lon_alt, *origin)
+    target = dict(zip(names, enu))
+    ransac = pycolmap.RANSACOptions()
+    ransac.max_error = max_error
+    ransac.random_seed = 0
+    results = []
+    for model_id, model in sorted(models.items()):
+        images = [model.image(i) for i in model.reg_image_ids()]
+        common = sorted(image.name for image in images if image.name in target)
+        sim3d = None
+        if len(common) >= 3:
+            sim3d = pycolmap.align_reconstruction_to_locations(
+                model, common, np.array([target[n] for n in common]), 3, ransac
+            )
+        # Si las fotos forman casi una línea vertical, el giro alrededor de ella queda
+        # mal determinado aunque el error sea bajo: la extensión permite detectarlo.
+        extent = (
+            np.ptp([target[n] for n in common], axis=0).round(2).tolist()
+            if common
+            else None
+        )
+        if sim3d is None:
+            results.append(
+                {"model_id": model_id, "aligned": False, "gps_extent_enu_m": extent}
+            )
+            continue
+        model.transform(sim3d)
+        errors = np.array(
+            [
+                np.linalg.norm(image.projection_center() - target[image.name])
+                for image in images
+                if image.name in target
+            ]
+        )
+        results.append(
+            {
+                "model_id": model_id,
+                "aligned": True,
+                "num_gps_images": len(common),
+                "gps_extent_enu_m": extent,
+                "scale": float(sim3d.scale),
+                "median_error_m": float(np.median(errors)),
+                "max_error_m": float(errors.max()),
+                "inliers_within_max_error": int((errors <= max_error).sum()),
+            }
+        )
+    return {
+        "frame": "ENU",
+        "units": "m",
+        "origin_lat_lon_alt": origin.tolist(),
+        "max_error_m": max_error,
+        "models": results,
+    }
 
 
 def camera_metadata(model: pycolmap.Reconstruction) -> dict[str, Any]:

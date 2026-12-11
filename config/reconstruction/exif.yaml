@@ -1,0 +1,20 @@
+# Ejecutar desde la raíz del repositorio. Igual que base.yaml, pero con intrínsecos
+# calculados del EXIF: f = FocalLengthIn35mmFilm * DigitalZoomRatio * ancho / 36,
+# punto principal en el centro y k inicial 0.
+image_dirs:
+  - data/raw/T02/panoramic
+  - data/raw/T02/detection
+output_dir: artifacts/reconstruction/T02_sfm_exif
+max_images: null
+matcher: exhaustive
+max_image_size: 2400
+max_num_features: 8192
+num_threads: 4
+sequential_overlap: 10
+# Una cámara por modelo, resolución y zoom, con la focal del EXIF.
+intrinsics: exif
+# La focal queda fija en el valor del EXIF; la distorsión, que el EXIF no trae, se estima.
+refine_focal_length: false
+refine_extra_params: true
+# Los panoramas 12000x6000 son equirectangulares y no siguen el modelo pinhole.
+exclude_equirectangular: true

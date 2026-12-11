@@ -1,7 +1,11 @@
-r"""Reconstruye fotos originales con SfM en CPU, sin GPS y con escala arbitraria.
+r"""Reconstruye fotos originales con SfM en CPU; con gps.yaml queda en metros.
 Desde la raíz, usar el YAML de T02:
     .venv/bin/python -m scripts.pipelines.reconstruction.reconstruct \
       --config config/reconstruction/base.yaml
+
+Con emparejamiento por GPS y escala en metros:
+    .venv/bin/python -m scripts.pipelines.reconstruction.reconstruct \
+      --config config/reconstruction/gps.yaml
 
 Limitar fotos únicas y cambiar la salida:
     .venv/bin/python -m scripts.pipelines.reconstruction.reconstruct \
