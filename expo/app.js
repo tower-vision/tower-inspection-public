@@ -278,6 +278,24 @@ function turntable(canvas, overlays = [], secondsPerTurn = 32) {
 }
 let stepCleanup = null;
 
+/* ---------- dataset (ejemplos precalculados en data/dataset.js, ver build_dataset.py) ---------- */
+
+const DS = window.DATASET;
+const DS_GROUPS = [
+  { id: "reales", label: "Fotos reales", sub: "Así llegan del dron",
+    stats: () => [["Fotos de dron", fmt(DS.totales.fotos)], ["Torres", fmt(DS.totales.torres)]],
+    legend: () => [] },
+  { id: "sam", label: "Etiquetas de SAM 3", sub: `Prompt: “${DS.prompt}”`,
+    stats: () => [["Máscaras automáticas", fmt(DS.totales.fotos), "tower"], ["Revisadas después a mano", fmt(DS.totales.mascaras_revisadas), "pink"]],
+    legend: () => [[css("--tower"), "Torre según SAM 3"]] },
+  { id: "mano", label: "Etiquetas a mano", sub: "Máscara revisada y centros de cada daño",
+    stats: () => [["Fotos con centros a mano", fmt(DS.totales.revisadas), "pink"], ["Centros marcados", fmt(DS.totales.centros), "pink"]],
+    legend: () => [[css("--tower"), "Máscara revisada y rellenada"], [css("--manual"), "Centro de un daño, marcado a mano"]] },
+  { id: "sinteticas", label: "Daño sintético", sub: "Daños pintados sobre fotos reales",
+    stats: () => [["Fotos sintéticas", fmt(DS.totales.sinteticas), "damage"], ["Daños pintados", fmt(DS.totales.trazos), "damage"]],
+    legend: () => [[css("--synthetic"), "Daño pintado (su centro se agrega a las etiquetas)"]] },
+];
+
 /* ---------- pasos ---------- */
 
 const STEPS = [
@@ -342,6 +360,52 @@ const STEPS = [
     },
   },
   {
+    nav: "Dataset", kicker: "DATASET",
+    title: "Con qué aprendieron los modelos",
+    lead: `${fmt(DS.totales.fotos)} fotos de dron de ${DS.totales.torres} torres. SAM 3 propuso dónde está la torre, revisamos y marcamos los daños a mano, y sumamos fotos con daño sintético.`,
+    hint: "Tocá cada tipo de muestra para ver ejemplos",
+    render() {
+      stage.dataset.view = "dataset";
+      photo.innerHTML = "";
+      // Se precargan las 16 imágenes para que cambiar de tipo no muestre cuadros vacíos.
+      for (const t of Object.values(DS.grupos).flat()) new Image().src = t.src;
+      const grid = html("div", { class: "ds-grid" });
+      hud.appendChild(grid);
+      const tabs = html("div", { class: "ds-tabs", role: "tablist", "aria-label": "Tipos de muestra" });
+      const legend = html("div", { class: "legend" });
+      controls.append(tabs, legend);
+      const [tw, th] = DS.tile;
+      const show = (k) => {
+        const g = DS_GROUPS[k];
+        [...tabs.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === k)));
+        grid.innerHTML = "";
+        for (const t of DS.grupos[g.id]) {
+          const fig = html("figure", { class: "ds-tile" }, `<img src="${t.src}" alt="" decoding="async">`);
+          if (t.cross || t.ring) {
+            const svg = el("svg", { viewBox: `0 0 ${tw} ${th}`, preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, fig);
+            for (const [x, y] of t.cross || []) el("path", { d: `M${x - 16} ${y}H${x + 16}M${x} ${y - 16}V${y + 16}`, class: "man" }, svg);
+            for (const [x, y] of t.ring || []) el("circle", { cx: x, cy: y, r: 42, class: "ds-ring" }, svg);
+          }
+          fig.appendChild(html("figcaption", { class: "tag" }, t.tag));
+          grid.appendChild(fig);
+        }
+        setStats(g.stats());
+        legend.innerHTML = legendHtml(g.legend());
+      };
+      // En el recorrido automático los tipos se muestran solos, hasta que se toca uno.
+      let k = 0, timer = null;
+      const stop = () => { clearInterval(timer); timer = null; };
+      DS_GROUPS.forEach((g, j) => {
+        const b = html("button", { class: "ds-tab", type: "button", role: "tab" }, `<span>${g.label}</span><small>${g.sub}</small>`);
+        b.onclick = () => { stop(); k = j; show(k); };
+        tabs.appendChild(b);
+      });
+      show(0);
+      if (!manualTour) timer = setInterval(() => { k = (k + 1) % DS_GROUPS.length; show(k); }, Math.floor(TOUR_MS / DS_GROUPS.length) - 200);
+      stepCleanup = stop;
+    },
+  },
+  {
     nav: "Segmentación", kicker: "SEGMENTACIÓN",
     title: "¿Qué es torre y qué es fondo?",
     lead: "Un modelo de segmentación pinta cada píxel de la torre del frente. Desde acá, el pasto, los camiones y las estructuras del fondo quedan afuera.",
@@ -381,7 +445,7 @@ const STEPS = [
         t0 ??= t;
         const k = Math.min((t - t0) / 1400, 1);
         if (!dragging) set(W * (1 - 0.42 * (1 - (1 - k) ** 3)));
-        if (k < 1 && current === 2) requestAnimationFrame(anim);
+        if (k < 1 && current === 3) requestAnimationFrame(anim);
       };
       requestAnimationFrame(anim);
       controls.append(html("div", { class: "card row-card" }, `<span class="k">MODELO</span><span class="v">${D.mascara.modelo ?? "YOLO-seg"} · una máscara por foto</span>`));
@@ -412,12 +476,12 @@ const STEPS = [
       D.recortes.ventanas.forEach((w, i) => {
         const r = el("rect", { x: w[0] + 10, y: w[1] + 10, width: w[2] - 20, height: w[3] - 20, class: "win sel", opacity: 0 }, g);
         setTimeout(() => {
-          if (current !== 3) return;
+          if (current !== 4) return;
           r.setAttribute("opacity", 1);
           if (!w[4]) setTimeout(() => r.setAttribute("class", "win"), 700);
         }, 90 * i);
         if (w[4]) r.onclick = () => pick(r, w);
-        if (w[0] === ex.x0 && w[1] === ex.y0) setTimeout(() => current === 3 && pick(r, w), 90 * n + 300);
+        if (w[0] === ex.x0 && w[1] === ex.y0) setTimeout(() => current === 4 && pick(r, w), 90 * n + 300);
       });
     },
   },
