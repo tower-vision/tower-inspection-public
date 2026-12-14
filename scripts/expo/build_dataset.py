@@ -4,13 +4,12 @@ Uso, desde la raíz del proyecto:
     .venv/bin/python scripts/expo/build_dataset.py
 
 Escribe ``expo/data/dataset/`` (imágenes de 1024 × 768 px) y ``expo/data/dataset.js``.
-Muestra cuatro tipos de muestra con pocos ejemplos fijos:
+Muestra tres tipos de muestra con pocos ejemplos fijos:
 
 - fotos reales de dron, una por torre;
 - máscaras de la torre propuestas por SAM 3 (``data/annotations/segmentation``);
 - etiquetas a mano: la máscara revisada y rellenada (``data/revision_rellenas/final``)
-  y los centros de daño marcados en el visor (reetiquetado de Mathi);
-- variantes con daño sintético del lote ``diversa_3000``, que se bajan de Hugging Face.
+  y los centros de daño marcados en el visor.
 
 Los conteos del panel se calculan con los mismos archivos.
 """
@@ -24,12 +23,14 @@ import numpy as np
 from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
+if not __package__:
+    sys.path.insert(0, str(ROOT))
+
+from config.dataset import CENTER_METADATA
+
 RAW = ROOT / "data/raw"
 SAM = ROOT / "data/annotations/segmentation"
 REVISED = ROOT / "data/revision_rellenas/final"
-CENTERS = ROOT / "data/annotations/center_detection/relabel_mathi/metadata_center.jsonl"
-HF_REPO = "tower-vision/tower-data"
-HF_SYNTHETIC = "synthetic/center_detection/mathi/diversa_3000"
 OUT = ROOT / "expo/data/dataset"
 JS = ROOT / "expo/data/dataset.js"
 
@@ -46,29 +47,6 @@ PHOTOS = [
 # De estas fotos se muestran de cerca los centros marcados a mano.
 MANUAL_ZOOM = ["T01", "T04"]
 MANUAL_CROP = (768, 576)
-# Dos variantes sintéticas cuya foto original está en data/raw. Los trazos son chicos y
-# suaves: el recorte se centra en los más anchos y oscuros para que se vean.
-SYNTHETIC = [
-    "images/1087_T04_DJI_20260803131445_0007_D.tif",
-    "images/1368_T01_DJI_20261001113350_0754_D.tif",
-]
-SYNTHETIC_CROP = (384, 288)
-
-
-def strong(stroke: dict) -> bool:
-    return stroke["width"] >= 20 and stroke["intensity"] >= 75 and stroke.get("color") != "light_gray"
-
-
-def centered(points: list, size: tuple[int, int], crop: tuple[int, int]) -> tuple[int, int]:
-    """Ventana con más puntos, corrida para que esos puntos queden en el centro."""
-    x0, y0 = densest(points, size, crop, margin=40)
-    P = np.asarray(points, dtype=float).reshape(-1, 2)
-    inside = P[(P[:, 0] >= x0) & (P[:, 0] < x0 + crop[0]) & (P[:, 1] >= y0) & (P[:, 1] < y0 + crop[1])]
-    cx, cy = inside.mean(axis=0)
-    return (int(min(max(cx - crop[0] / 2, 0), size[0] - crop[0])),
-            int(min(max(cy - crop[1] / 2, 0), size[1] - crop[1])))
-
-
 def save(img: Image.Image, name: str) -> str:
     img.convert("RGB").resize(TILE, Image.LANCZOS).save(OUT / name, quality=82, optimize=True)
     return f"data/dataset/{name}"
@@ -113,10 +91,9 @@ def in_crop(points: list, corner: tuple[int, int], crop: tuple[int, int]) -> lis
 
 
 def main() -> None:
-    from huggingface_hub import hf_hub_download
-
     OUT.mkdir(parents=True, exist_ok=True)
-    labels = {r["file_name"]: r for r in map(json.loads, CENTERS.open())}
+    with CENTER_METADATA.open(encoding="utf-8") as manifest:
+        labels = {r["file_name"]: r for r in map(json.loads, manifest)}
     manual = [r for r in labels.values() if r.get("center_source") == "manual"]
     sam_jsons = sorted((SAM / "jsons").glob("*/*.json"))
     prompt = json.loads(sam_jsons[0].read_text())["prompt"]
@@ -145,26 +122,6 @@ def main() -> None:
         shown = in_crop(pts, corner, MANUAL_CROP)
         hand.append({"src": save(crop, f"centers_{tower}.jpg"), "tag": f"{tower} · {len(shown)} centros a mano", "cross": shown})
 
-    syn_rows = {r["file_name"]: r for r in map(json.loads, open(hf_hub_download(
-        HF_REPO, f"{HF_SYNTHETIC}/metadata_center.jsonl", repo_type="dataset")))}
-    synthetic = []
-    for k, name in enumerate(SYNTHETIC, 1):
-        row = syn_rows[name]
-        variant = Image.open(hf_hub_download(HF_REPO, f"{HF_SYNTHETIC}/{name}", repo_type="dataset")).convert("RGB")
-        original = Image.open(RAW / row["source_file_name"]).convert("RGB")
-        assert variant.size == original.size, name
-        pts = [p for stroke in row["stroke_centers"] for p in stroke]
-        marked = [np.mean(c, axis=0).tolist() for s, c in zip(row["strokes"], row["stroke_centers"]) if strong(s)]
-        corner = centered(marked, variant.size, SYNTHETIC_CROP)
-        box = (*corner, corner[0] + SYNTHETIC_CROP[0], corner[1] + SYNTHETIC_CROP[1])
-        shown = in_crop(pts, corner, SYNTHETIC_CROP)
-        tower = row["tower_id"]
-        synthetic.append({"src": save(original.crop(box), f"syn{k}_original.jpg"), "tag": f"{tower} · original"})
-        synthetic.append({"src": save(variant.crop(box), f"syn{k}_sintetica.jpg"),
-                          "tag": f"{tower} · {len(shown)} daños pintados", "ring": shown})
-    # Orden en la grilla 2 × 2: arriba las dos originales, abajo las dos variantes.
-    synthetic = [synthetic[0], synthetic[2], synthetic[1], synthetic[3]]
-
     data = {
         "tile": list(TILE),
         "prompt": prompt,
@@ -174,10 +131,8 @@ def main() -> None:
             "mascaras_revisadas": len(list(REVISED.glob("*/*.png"))),
             "revisadas": len(manual),
             "centros": sum(len(r["objects"]["center"]) for r in manual),
-            "sinteticas": len(syn_rows),
-            "trazos": sum(len(r["stroke_centers"]) for r in syn_rows.values()),
         },
-        "grupos": {"reales": real, "sam": sam, "mano": hand, "sinteticas": synthetic},
+        "grupos": {"reales": real, "sam": sam, "mano": hand},
     }
     JS.write_text("window.DATASET = " + json.dumps(data, ensure_ascii=False) + ";\n", encoding="utf-8")
     print(f"Escribí {JS.relative_to(ROOT)} y {len(list(OUT.glob('*.jpg')))} imágenes en {OUT.relative_to(ROOT)}.")

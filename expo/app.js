@@ -291,9 +291,6 @@ const DS_GROUPS = [
   { id: "mano", label: "Etiquetas a mano", sub: "Máscara revisada y centros de cada daño",
     stats: () => [["Fotos con centros a mano", fmt(DS.totales.revisadas), "pink"], ["Centros marcados", fmt(DS.totales.centros), "pink"]],
     legend: () => [[css("--tower"), "Máscara revisada y rellenada"], [css("--manual"), "Centro de un daño, marcado a mano"]] },
-  { id: "sinteticas", label: "Daño sintético", sub: "Daños pintados sobre fotos reales",
-    stats: () => [["Fotos sintéticas", fmt(DS.totales.sinteticas), "damage"], ["Daños pintados", fmt(DS.totales.trazos), "damage"]],
-    legend: () => [[css("--synthetic"), "Daño pintado (su centro se agrega a las etiquetas)"]] },
 ];
 
 /* ---------- pasos ---------- */
@@ -381,10 +378,9 @@ const STEPS = [
         grid.innerHTML = "";
         for (const t of DS.grupos[g.id]) {
           const fig = html("figure", { class: "ds-tile" }, `<img src="${t.src}" alt="" decoding="async">`);
-          if (t.cross || t.ring) {
+          if (t.cross) {
             const svg = el("svg", { viewBox: `0 0 ${tw} ${th}`, preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, fig);
             for (const [x, y] of t.cross || []) el("path", { d: `M${x - 16} ${y}H${x + 16}M${x} ${y - 16}V${y + 16}`, class: "man" }, svg);
-            for (const [x, y] of t.ring || []) el("circle", { cx: x, cy: y, r: 42, class: "ds-ring" }, svg);
           }
           fig.appendChild(html("figcaption", { class: "tag" }, t.tag));
           grid.appendChild(fig);

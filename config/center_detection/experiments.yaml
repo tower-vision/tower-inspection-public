@@ -1,60 +1,69 @@
 base: base.yaml
+
+common:
+  epochs: 80
+  patience: 20
+  balance_towers: false
+  match_real_epoch_size: true
+  workers: 2
+  synthetic_fraction: 0.25
+  val_match_radius: 20.0
+  val_merge_radius: 17.0
+  augmentations:
+    Affine:
+      scale: [0.97, 1.03]
+      translate_percent: [-0.01, 0.01]
+      keep_ratio: true
+      fill: [114, 114, 114]
+      p: 0.3
+    RandomBrightnessContrast:
+      brightness_limit: 0.1
+      contrast_limit: 0.1
+      p: 0.3
+
 experiments:
-  - name: 00_resnet18_baseline
-    model_name: center-voting
-    model: imagenet
+  - name: resnet18_baseline
+    synthetic_count: 0
+    synthetic_fraction: 0.0
 
-  - name: 01_resnet18_synthetic_25
-    model_name: center-voting
-    model: imagenet
-    synthetic_data: data/annotations/center_detection/metadata_synthetic_center.jsonl
-    synthetic_fraction: 0.25
-    match_real_epoch_size: true
+  - name: resnet18_sinteticas_300_p25
+    synthetic_count: 300
 
-  - name: 02_resnet18_augmentations
-    model_name: center-voting
-    model: imagenet
-    augmentations:
-      Affine:
-        rotate: [-5, 5]
-        translate_percent: [-0.03, 0.03]
-        scale: [1., 1.3]
-        keep_ratio: true
-        fill: [114, 114, 114]
-        p: 0.5
-      ColorJitter:
-        brightness: 0.15
-        contrast: 0.15
-        saturation: 0.10
-        hue: 0.02
-        p: 0.5
+  - name: resnet18_sinteticas_300_p35
+    synthetic_count: 300
+    synthetic_fraction: 0.35
 
-  - name: 03_resnet18_focal_gamma_0
-    model_name: center-voting
-    model: imagenet
-    focal_gamma: 0.0
+  - name: resnet18_sinteticas_400_p25
+    synthetic_count: 400
 
-  - name: 04_resnet18_layer3_layer4
-    model_name: center-voting
-    model: imagenet
+  - name: resnet18_sinteticas_500_p25
+    synthetic_count: 500
+
+  - name: resnet18_sinteticas_700_p25
+    synthetic_count: 700
+
+  - name: resnet18_sinteticas_700_p35
+    synthetic_count: 700
+    synthetic_fraction: 0.35
+
+  - name: resnet18_sinteticas_300_p25_layer3
+    synthetic_count: 300
     backbone_mode: layer3
 
-  - name: 05_regnet_y_1_6gf_baseline
-    model_name: center-voting
-    model: imagenet
-    backbone: regnet_y_1_6gf
+  - name: resnet18_sinteticas_400_p25_layer3
+    synthetic_count: 400
+    backbone_mode: layer3
 
-  - name: 06_resnet18_scale_only
-    model_name: center-voting
-    model: imagenet
-    augmentations:
-      Affine:
-        scale: [0.7, 1.3]
-        keep_ratio: true
-        fill: [114, 114, 114]
-        p: 0.5
+  - name: resnet18_sinteticas_500_p35_layer3
+    synthetic_count: 500
+    synthetic_fraction: 0.35
+    backbone_mode: layer3
 
-  - name: 07_resnet18_heads_only
-    model_name: center-voting
-    model: imagenet
-    backbone_mode: frozen
+  - name: resnet18_sinteticas_700_p25_layer3
+    synthetic_count: 700
+    backbone_mode: layer3
+
+  - name: resnet18_sinteticas_700_p35_layer3
+    synthetic_count: 700
+    synthetic_fraction: 0.35
+    backbone_mode: layer3

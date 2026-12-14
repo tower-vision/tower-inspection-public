@@ -168,6 +168,29 @@ def version(record):
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+def read_label_reviews(metadata):
+    """Lee las etiquetas y su estado en el mismo momento, sin editar el inventario."""
+    with file_lock(metadata.with_suffix(".jsonl.lock")):
+        if metadata.with_name(f"{metadata.stem}_transaction.json").exists():
+            raise ValueError("Hay un guardado pendiente. Abrí el etiquetador y reintentá.")
+        labels = read_label_rows(metadata)
+        review_path = metadata.with_name(f"{metadata.stem}_review.json")
+        review = json.loads(review_path.read_text(encoding="utf-8"))
+    statuses = {
+        (row["tower_id"], row["file_name"]): row["status"]
+        for row in review["records"]
+    }
+    if (
+        len(statuses) != len(review["records"])
+        or statuses.keys() != {(row["tower_id"], row["file_name"]) for row in labels}
+        or set(statuses.values()) - STATUSES
+    ):
+        raise ValueError(
+            f"El estado de revisión no coincide con el inventario en {review_path}."
+        )
+    return [(row, statuses[row["tower_id"], row["file_name"]]) for row in labels]
+
+
 class ConflictError(ValueError):
     pass
 

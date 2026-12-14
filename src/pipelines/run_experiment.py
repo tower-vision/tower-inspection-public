@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from config.dataset import CENTER_METADATA
 from src.cropping.cropper import DEFAULT_CONFIG
 from src.data.huggingface import download_dataset
 from src.data.segmentation import default_masks_dir
@@ -9,7 +10,6 @@ from .prepare_segmentation import prepare_segmentation
 from .train import train
 
 ROOT = Path(__file__).resolve().parents[2]
-CENTER_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 
 
 def run_experiment(

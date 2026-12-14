@@ -1,5 +1,5 @@
 task: center_detection
-data: data/annotations/center_detection/metadata_center.jsonl
+data: data/annotations/center_detection/originals/metadata_center.jsonl
 cropping: config/crops/config.yaml
 synthetic_data: null
 synthetic_fraction: null

@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Desgaste del recubrimiento · Revisión visual</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f5f5f1;color:#16343b;margin:0;font:15px system-ui,sans-serif}
+main{max-width:1480px;margin:auto;padding:28px 4vw}
+header{border-bottom:1px solid #c6d2ce;padding-bottom:10px}
+h1{font-size:clamp(25px,4vw,40px);letter-spacing:-.04em;line-height:1.05;margin:10px 0}
+p,small{color:#4b666a}small{font-size:13px}
+nav,section,footer{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+nav{margin:18px 0 12px}
+button,select{background:white;color:inherit;font:inherit;border-radius:6px;padding:8px 10px;border:1px solid #b9c7c3;cursor:pointer;max-width:100%}
+button:hover{background:#deefeb}
+input{accent-color:#11665e}
+section{justify-content:space-between;margin:15px 0}
+#grid{display:grid;gap:18px;grid-template-columns:repeat(auto-fit,minmax(min(100%,475px),1fr))}
+article{background:white;border:1px solid #dae2df;padding:14px;border-radius:10px;min-width:0}
+article small{display:block;overflow-wrap:anywhere}
+.pair{position:relative;cursor:pointer;margin:12px 0 9px;overflow:hidden}
+img{display:block;width:100%}
+.reference{position:absolute;inset:0 50% 0 0;overflow:hidden}
+.reference img{width:200%;transform:translateX(-50%)}
+[hidden]{display:none}
+.pair:after{content:"";position:absolute;background:white;width:3px;left:50%;top:0;bottom:0}
+.pair span{position:absolute;background:#132d35d9;color:white;top:5px;left:6px;padding:3px 6px;border-radius:4px;font-size:12px}
+.pair span+span{left:calc(50% + 7px)}
+i{display:none;position:absolute;border:2px solid #ffdd66;transform:translate(-50%,-50%);border-radius:100%;width:6%;aspect-ratio:1 / 1;box-shadow:0 0 0 1px #253134}
+.centers i{display:block}
+footer{justify-content:center;padding:25px}
+b{font-weight:650}
+dialog{border:none;padding:10px;width:min(98vw,1280px);border-radius:10px}
+dialog::backdrop{background:#092029d9}
+</style>
+<main>
+<header>
+<small>INSPECCIÓN DE TORRES &nbsp; / &nbsp; COATING_LOSS</small>
+<h1>Desgaste del recubrimiento</h1>
+<p>Compará la misma zona antes y después. Tocá un par para ampliarlo. Cada lado muestra 144 × 144 píxeles de la foto original.</p>
+</header>
+<nav>
+<select aria-label="Revisión" id="group"><option value="">Todas las revisiones</option></select>
+<select aria-label="Partición" id="split"><option value="">Todas las particiones</option></select>
+<select aria-label="Torre" id="tower_id"><option value="">Todas las torres</option></select>
+<select aria-label="Forma" id="style"><option value="">Todas las formas</option></select>
+<select aria-label="Pintura" id="surface"><option value="">Ambas pinturas</option></select>
+<label id="compareLabel" hidden><input type="checkbox" id="compare"> Comparar V3 con V4</label>
+<label><input type="checkbox" id="centers"> Mostrar centros nuevos</label>
+</nav>
+<p id="note" hidden>Solo se muestran marcas con la misma foto, posición, forma, pintura y semilla. Los centros corresponden a V4. Las dos formas nuevas se ven al desactivar la comparación.</p>
+<section><b id="count"></b><div><button class="prev">← Anterior</button> <button class="next">Siguiente →</button></div></section>
+<div id="grid"></div>
+<footer><button class="prev">← Anterior</button> <small id="page"></small> <button class="next">Siguiente →</button></footer>
+<dialog><button id="close">Cerrar ×</button><div id="detail"></div></dialog>
+</main>
+<script>
+const records = __RECORDS__;
+const styles = __STYLES__;
+const comparisons = __COMPARISONS__;
+const version = records[0]?.renderer||3;
+const groups = {originals:"Originales revisadas",mathi:"Mathi",general:"General adicional",excluded:"Excluida del modelo",val_ia:"Revisión de Val"};
+const surfaces = {red:"Roja",white:"Clara"};
+const $ = id => document.getElementById(id);
+const rows = records.flatMap(r=>r.marks.map(m=>({...r,...m}))).sort((a,b)=>a.seed-b.seed);
+const filters = ["group","split","tower_id","style","surface"];
+const size=12;
+let page=0;
+$("compareLabel").hidden=!Object.keys(comparisons).length;
+$("compare").onchange=()=>{
+  page=0;
+  for (const key of ["style","group","tower_id","split","surface"])
+    if ($("compare").checked && !rows.some(r=>comparisons[r.pair]&&r[key]===$(key).value)) $(key).value="";
+  render();
+};
+for(const key of filters){
+  const names={group:groups,style:styles,surface:surfaces}[key]||{};
+  for(const val of [...new Set(rows.map(r=>r[key]))].sort())
+    $(key).add(new Option(names[val]||val,val));
+  $(key).onchange=()=>{page=0;render()};
+}
+function card(r){
+  const el=document.createElement("article");
+  const heading=document.createElement("b");
+  heading.textContent=styles[r.style]+" · "+r.tower_id+" · "+r.split+" · "+groups[r.group];
+  const pair=document.createElement("div");
+  pair.className="pair";
+  const img=document.createElement("img");
+  img.src=r.pair;
+  img.alt=styles[r.style]+" sobre pintura "+surfaces[r.surface].toLowerCase();
+  pair.append(img);
+  const compare=$("compare").checked;
+  if(compare){
+    const left=document.createElement("div");
+    left.className="reference";
+    const v3=document.createElement("img");
+    v3.src=comparisons[r.pair];
+    v3.alt="Versión 3";
+    left.append(v3);
+    pair.append(left);
+  }
+  for(const title of [compare?"V3":"Original","V"+version]){
+    const s=document.createElement("span");
+    s.textContent=title;
+    pair.append(s);
+  }
+  for(const [x,y] of r.centers){
+    const point=document.createElement("i");
+    point.style.left=(75+100*(x-r.anchor[0]+.5)/288)+"%";
+    point.style.top=(50+100*(y-r.anchor[1]+.5)/144)+"%";
+    pair.append(point);
+  }
+  const caption=document.createElement("small");
+  caption.textContent=r.source_file_name.split("/").pop()+" · "+r.centers.map(p=>"("+p.join(", ")+")").join(" · ");
+  el.append(heading,pair,caption);
+  pair.onclick=()=>{
+    $("detail").replaceChildren(el.cloneNode(true));
+    document.querySelector("dialog").showModal();
+  };
+  return el;
+}
+function render(){
+  $("note").hidden=!$("compare").checked;
+  const matches=rows.filter(r=>(!$("compare").checked||comparisons[r.pair])&&filters.every(k=>!$(k).value||r[k]===$(k).value));
+  const pages=Math.max(1,Math.ceil(matches.length/size));
+  const photos=new Set(matches.map(r=>r.source_file_name)).size;
+  $("count").textContent=matches.length+" marcas en "+photos+" fotos";
+  $("page").textContent=(page+1)+" / "+pages;
+  $("grid").replaceChildren(...matches.slice(page*size,(page+1)*size).map(card));
+  if(!matches.length) $("grid").textContent="No hay marcas para estos filtros. Probá otra combinación.";
+  for(const btn of document.querySelectorAll(".prev,.next")){
+    const step=btn.classList.contains("next")?1:-1;
+    btn.disabled=page+step<0||page+step>=pages;
+    btn.onclick=()=>{page+=step;render();window.scrollTo(0,0)};
+  }
+}
+$("centers").onchange=e=>document.body.classList.toggle("centers",e.target.checked);
+$("close").onclick=()=>document.querySelector("dialog").close();
+render();
+</script>
+</html>

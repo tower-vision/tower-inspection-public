@@ -26,6 +26,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
     sys.path.insert(0, str(ROOT))
+from config.dataset import CENTER_METADATA
 from scripts.expo.detector import DET_CONF, DET_WEIGHTS, DETECTOR, MERGE_PX
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
@@ -33,7 +34,6 @@ from src.cropping.geometry import grid_windows  # noqa: E402
 RAW = ROOT / "data/raw/T02"
 RECON = ROOT / "artifacts/reconstruction"
 FUSION = ROOT / "artifacts/fusion/T02"
-CENTERS = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
 OUT = ROOT / "expo"
 DATA = OUT / "data"
 PHOTO_WIDTH = 2048          # ancho de la foto exportada (las coordenadas quedan en px originales)
@@ -213,8 +213,8 @@ def main(photo: str, device: str = "cpu") -> None:
     cfg, windows = plan_windows(mask, W, H)
 
     # 4. Detección: centros del detector de la expo y anotación manual
-    ann = pd.read_json(CENTERS, lines=True)
-    ann = ann[ann.file_name.map(lambda f: Path(f).name) == photo]
+    ann = pd.read_json(CENTER_METADATA, lines=True)
+    ann = ann[(ann.file_name.map(lambda f: Path(f).name) == photo) & (ann.center_source == "manual")]
     manual = ann.iloc[0].objects["center"] if len(ann) else []
     best = max((w for w in windows if w[4]), key=lambda w: (
         (det.x.between(w[0], w[0] + w[2]) & det.y.between(w[1], w[1] + w[3])).sum()))

@@ -1,4 +1,4 @@
-"""Genera variantes con raspones para las fotos revisadas del reetiquetado."""
+"""Genera variantes con raspones para las fotos revisadas."""
 
 import argparse
 import math
@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from scripts.labeling.centers import DEFAULT_METADATA, ROOT, CenterStore, image_key
+from config.dataset import CENTER_METADATA
+from scripts.labeling.centers import DEFAULT_REVIEWER, ROOT, CenterStore, image_key
 from src.cropping.structure import load_structure_mask
 from src.labeling.centers import storage, synthetic
 
@@ -124,20 +125,24 @@ def scratch_strokes(photo, mask, record):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--relabel-mathi", type=Path, required=True)
+    parser.add_argument(
+        "--annotations", "--relabel-mathi",
+        type=Path,
+        default=CENTER_METADATA.parent,
+        help="Carpeta del manifiesto y el estado de revisión.",
+    )
     parser.add_argument(
         "--output",
         type=Path,
         help="Carpeta de salida alternativa para revisar el lote.",
     )
     args = parser.parse_args()
-    folder = args.relabel_mathi.resolve()
+    folder = args.annotations.resolve()
     masks = ROOT / "data/annotations/segmentation/masks"
     store = CenterStore(
-        folder / DEFAULT_METADATA.name,
+        folder / CENTER_METADATA.name,
         ROOT / "data/raw",
-        state_dir=folder,
-        reference_metadata=DEFAULT_METADATA,
+        reviewer=DEFAULT_REVIEWER,
     )
     directory = args.output or folder / "synthetic_brush" / synthetic.BATCH_FOLDER
     existing = {synthetic.batch_key(row) for row in synthetic.batch_rows(directory)}

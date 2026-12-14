@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from run import (  # noqa: E402
+from scripts.pipelines.center_detection.run import (  # noqa: E402
     ANNOTATIONS,
     CONFIG,
     RUN_DIR,
@@ -58,10 +58,15 @@ def metrics(tp, fp, fn, images, distances):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--experiment", default="resnet18_sinteticas_300")
+    parser.add_argument("--experiment", default="resnet18_sinteticas_300_p25")
     parser.add_argument("--checkpoint", type=Path, help="Por defecto, el best.pt de la corrida.")
     parser.add_argument("--run-dir", type=Path, default=RUN_DIR)
-    parser.add_argument("--radius", type=float, action="append", help="Repetí para varios (default 10, 15, 20).")
+    parser.add_argument(
+        "--radius",
+        type=float,
+        action="append",
+        help="Repetí para varios radios. Por defecto, 10 px, 20 px y el radio de la suite.",
+    )
     parser.add_argument("--limit", type=int, help="Solo las primeras N fotos por grupo (prueba rápida).")
     parser.add_argument("--device", default="cpu", help="cpu, cuda:0 o 0.")
     args = parser.parse_args()
@@ -88,8 +93,7 @@ def main():
     confidence, merge = config["val_confidence"], config["val_merge_radius"]
     print(f"Checkpoint: {best}\nconfianza {confidence}, fusión {merge}px, radios {radii}", flush=True)
 
-    rows = annotation_rows()
-    selected = groups(rows)
+    selected = groups(annotation_rows())
     if args.limit:
         selected = {name: items[: args.limit] for name, items in selected.items()}
     ensure_originals([row for items in selected.values() for row in items])

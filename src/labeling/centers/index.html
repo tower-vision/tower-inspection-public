@@ -204,7 +204,7 @@ body.synthetic #viewport.hide-labels :is(#annotations,#regionsLayer,#brushCenter
 </main>
 <script>
 if (location.protocol === 'file:') {
-  document.body.innerHTML = '<section style="max-width:720px;margin:50px auto;padding:24px"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre>.venv/bin/python scripts/labeling/centers.py --relabel-mathi data/annotations/center_detection/relabel_mathi</pre><a href="http://127.0.0.1:8767/?split=train">Abrir Train en el etiquetador</a></section>';
+  document.body.innerHTML = '<section style="max-width:720px;margin:50px auto;padding:24px"><h1>Abrí el visor desde el servidor local</h1><p>Desde la carpeta del proyecto, ejecutá:</p><pre>.venv/bin/python scripts/labeling/centers.py</pre><a href="http://127.0.0.1:8767/?split=train">Abrir Train en el etiquetador</a></section>';
 } else {
 const $ = id => document.getElementById(id);
 const viewport = $('viewport'), canvas = $('canvas'), zoom = $('zoom');
@@ -654,7 +654,7 @@ async function openImage(next) {
   if (next === undefined) {
     const hasBatch = rows.some(entry => entry.scratch_batch && entry.synthetic_batch);
     message(isBatch() ? (hasBatch ? 'No hay variantes del lote con este filtro.'
-      : 'El manifiesto activo no tiene variantes disponibles. Para abrir el lote de Mathi, iniciá el visor con --relabel-mathi data/annotations/center_detection/relabel_mathi.')
+      : 'El manifiesto activo no tiene variantes disponibles.')
       : isSynthetic() ? 'No hay imágenes revisadas en este filtro.'
       : activeReviewer ? 'No hay imágenes con este filtro.' : 'Elegí tu nombre para abrir el lote.');
     return;
@@ -886,12 +886,13 @@ function renderComparison() {
   item.replaceChildren(new Option('Elegí una marca', ''), ...aiPoints, ...aiRegions);
   if (panel.hidden) return;
   syncComparisonSelection();
-  const references = rows[index].reference_centers.length;
+  const references = rows[index].reference_centers?.length;
   const visibility = {
     adequate: 'Visibilidad adecuada', limited: 'Visibilidad limitada', unassessable: 'No evaluable',
   }[proposals?.visibility];
   $('comparisonInfo').textContent = [
-    `${references} de referencia`, `Centros IA (${aiPoints.length})`, `Dudas IA (${aiRegions.length})`, visibility,
+    references === undefined ? null : `${references} de referencia`,
+    `Centros IA (${aiPoints.length})`, `Dudas IA (${aiRegions.length})`, visibility,
   ].filter(Boolean).join(' · ');
   $('comparisonNote').textContent = proposals?.note ?? '';
 }
@@ -1227,7 +1228,7 @@ new ResizeObserver(() => {
 }).observe(viewport);
 
 function toggleReferences() {
-  if (!ready || busy || !fixedReviewer || isSynthetic()) return;
+  if (!ready || busy || !rows[index]?.reference_centers || isSynthetic()) return;
   showReferences = !showReferences;
   drawMarkers();
 }
@@ -1416,7 +1417,7 @@ for (const id of filters) {
   updateControls();
   try {
     const [session, entries] = await Promise.all([request('/api/session'), request('/api/records')]);
-    if (session.reviewer && entries.length && !Array.isArray(entries[0].reference_centers)) {
+    if (session.references && entries.length && !Array.isArray(entries[0].reference_centers)) {
       throw Error('Reiniciá el servidor del etiquetador para cargar las referencias.');
     }
     rows = entries;
@@ -1437,10 +1438,10 @@ for (const id of filters) {
       const options = new URLSearchParams(location.search);
       const split = options.get('split');
       $('split').value = ['train', 'val', 'test'].includes(split) ? split
-        : session.comparison ? 'train' : 'test';
+        : session.references && !session.comparison ? 'test' : 'train';
       showHeatmap = heatmapAvailable && options.get('heatmap') === '1';
       $('filter').querySelector('[value="unchecked"]').hidden = true;
-      $('referenceToggle').hidden = false;
+      $('referenceToggle').hidden = !session.references;
     }
     const requestedMode = new URLSearchParams(location.search).get('mode');
     if (requestedMode === 'synthetic' || requestedMode === 'scratch-batch') {

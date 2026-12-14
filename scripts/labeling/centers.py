@@ -24,22 +24,16 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[2]
 INDEX = ROOT / "src/labeling/centers/index.html"
-DEFAULT_METADATA = ROOT / "data/annotations/center_detection/metadata_center.jsonl"
-DEFAULT_STATE = ROOT / "artifacts/centers"
-DEFAULT_COMPARISONS = (
-    DEFAULT_STATE / "Etiquetas-IA-train-revision.jsonl",
-    DEFAULT_STATE / "Etiquetas-IA-val-revision.jsonl",
-)
 
 if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
-from config.dataset import EXCLUDED_TOWERS, REVIEW_EXCLUDED_TOWERS
+from config.dataset import CENTER_METADATA, EXCLUDED_TOWERS, REVIEW_EXCLUDED_TOWERS
 from src.labeling.centers import storage, synthetic
 from src.utils.config import center_voting_checkpoint
 
 REVIEWERS = storage.REVIEWERS
-RELABEL_REVIEWER = "Mathi"
+DEFAULT_REVIEWER = "Mathi"
 
 
 def image_key(record):
@@ -138,6 +132,7 @@ class CenterStore(storage.Store):
         review_round=None,
         reference_metadata=None,
         comparison_paths=(),
+        reviewer=None,
     ):
         if sum(p is not None for p in (batches, review_round, reference_metadata)) > 1:
             raise ValueError("Elegí un reparto, una ronda de repaso o el reetiquetado.")
@@ -146,7 +141,7 @@ class CenterStore(storage.Store):
         self.comparison_paths = comparison_paths
         self.comparison = {}
         self.fixed_reviewer = (
-            RELABEL_REVIEWER if reference_metadata is not None else None
+            DEFAULT_REVIEWER if reference_metadata is not None else reviewer
         )
         if (
             reference_metadata is not None
@@ -158,11 +153,13 @@ class CenterStore(storage.Store):
         self.round_path = Path(review_round) if review_round is not None else None
         self.round_id = None
         self.round_priorities = {}
-        super().__init__(metadata, images, batches, state_dir or DEFAULT_STATE)
+        super().__init__(metadata, images, batches, state_dir or Path(metadata).parent)
 
     def load_batches(self):
-        if self.fixed_reviewer:
+        if self.reference_metadata is not None:
             return {image_key(row): self.fixed_reviewer for row in self.load_relabel()}
+        if self.fixed_reviewer:
+            return {image_key(row): self.fixed_reviewer for row in self.read()}
         if self.round_path is None:
             return super().load_batches()
         round_data = json.loads(self.round_path.read_text(encoding="utf-8"))
@@ -318,7 +315,7 @@ class CenterStore(storage.Store):
             entry["synthetic_train"] = (
                 record["split"] == "train" and record["tower_id"] not in EXCLUDED_TOWERS
             )
-        if self.fixed_reviewer:
+        if self.reference_metadata is not None:
             entry["reference_centers"] = self.references.get(image_key(record), [])
             if (comparison := self.comparison.get(image_key(record))) is not None:
                 entry["comparison"] = comparison
@@ -457,7 +454,7 @@ class CenterStore(storage.Store):
                 updated.pop("note", None)
             self.backup(rows)
             rows[rows.index(original)] = updated
-            self.write_records(rows, references_only=bool(self.fixed_reviewer))
+            self.write_records(rows, references_only=self.reference_metadata is not None)
             return self.entry(updated)
 
 
@@ -548,6 +545,7 @@ def make_handler(store, weights=None):
                         {
                             "reviewer": store.fixed_reviewer,
                             "heatmap": not store.fixed_reviewer or weights is not None,
+                            "references": store.reference_metadata is not None,
                             "comparison": bool(store.comparison),
                             "brushes": [
                                 {"kind": key, "label": value["label"], "width": value["width"]}
@@ -696,7 +694,7 @@ def main():
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    parser.add_argument("--metadata", type=Path, default=DEFAULT_METADATA)
+    parser.add_argument("--metadata", type=Path, default=CENTER_METADATA)
     parser.add_argument("--images", type=Path, default=ROOT / "data/raw")
     groups = parser.add_mutually_exclusive_group()
     groups.add_argument(
@@ -706,7 +704,7 @@ def main():
         "--round", type=Path, help="Archivo con los lotes de una ronda de repaso"
     )
     groups.add_argument(
-        "--relabel-mathi",
+        "--relabel", "--relabel-mathi",
         type=Path,
         metavar="CARPETA",
         help="Asigna todas las fotos a Mathi y guarda las nuevas etiquetas en CARPETA.",
@@ -714,7 +712,7 @@ def main():
     parser.add_argument(
         "--state-dir",
         type=Path,
-        help="Carpeta de estado (por defecto: artifacts/centers)",
+        help="Carpeta de estado (por defecto, junto al manifiesto).",
     )
     parser.add_argument(
         "--comparison",
@@ -733,30 +731,21 @@ def main():
     state_dir = args.state_dir
     review_round = args.round
     comparison_paths = args.comparison or ()
-    if comparison_paths and args.relabel_mathi is None:
-        parser.error("--comparison requiere --relabel-mathi.")
-    if args.relabel_mathi is not None:
+    if comparison_paths and args.relabel is None:
+        parser.error("--comparison requiere --relabel.")
+    if args.relabel is not None:
         if state_dir is not None:
-            parser.error("--relabel-mathi guarda el estado en la misma CARPETA.")
-        state_dir = args.relabel_mathi.resolve()
+            parser.error("--relabel guarda el estado en la misma CARPETA.")
+        state_dir = args.relabel.resolve()
         metadata = state_dir / metadata.name
-        if (
-            not comparison_paths
-            and args.metadata.resolve() == DEFAULT_METADATA.resolve()
-        ):
-            comparison_paths = tuple(
-                path for path in DEFAULT_COMPARISONS if path.is_file()
-            )
-    elif (
-        review_round is None
+    reviewer = (
+        DEFAULT_REVIEWER
+        if metadata.resolve() == CENTER_METADATA
+        and review_round is None
         and args.batches is None
-        and args.metadata.resolve() == DEFAULT_METADATA.resolve()
-    ):
-        default_round = (
-            args.state_dir or DEFAULT_STATE
-        ) / "metadata_center_relabel_round.json"
-        if default_round.is_file():
-            review_round = default_round
+        and args.relabel is None
+        else None
+    )
     try:
         store = CenterStore(
             metadata,
@@ -764,10 +753,9 @@ def main():
             args.batches,
             state_dir,
             review_round=review_round,
-            reference_metadata=args.metadata
-            if args.relabel_mathi is not None
-            else None,
+            reference_metadata=args.metadata if args.relabel is not None else None,
             comparison_paths=comparison_paths,
+            reviewer=reviewer,
         )
     except (KeyError, TypeError, ValueError, OSError) as error:
         parser.error(str(error))

@@ -1,4 +1,4 @@
-"""Prepara el reetiquetado de Mathi, entrena los experimentos y evalúa Test."""
+"""Prepara las anotaciones de centros, entrena los experimentos y evalúa Test."""
 
 import argparse
 import json
@@ -17,14 +17,18 @@ ROOT = Path(__file__).resolve().parents[3]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from config.dataset import EXCLUDED_TOWERS
-from src.labeling.centers.storage import atomic_write, file_lock, read_label_rows
+from config.dataset import CENTER_METADATA, CENTER_SYNTHETIC_METADATA, EXCLUDED_TOWERS
+from src.labeling.centers.storage import (
+    atomic_write,
+    file_lock,
+    read_label_reviews,
+    read_label_rows,
+)
 from src.utils.config import load_config
 
-CONFIG = ROOT / "config/center_detection/mathi_experiments.yaml"
-ANNOTATIONS = ROOT / "data/annotations/center_detection/relabel_mathi"
-RUN_DIR = ROOT / "runs/center_detection/mathi_hf"
-LOCAL_SYNTHETIC = ROOT / "data/synthetic/mathi_diversa_3000/metadata_center.jsonl"
+CONFIG = ROOT / "config/center_detection/experiments.yaml"
+ANNOTATIONS = CENTER_METADATA.parent
+RUN_DIR = ROOT / "runs/center_detection/experiments"
 
 
 def image_key(row):
@@ -32,25 +36,15 @@ def image_key(row):
 
 
 def annotation_rows():
-    metadata = ANNOTATIONS / "metadata_center.jsonl"
-    with file_lock(metadata.with_suffix(".jsonl.lock")):
-        if (ANNOTATIONS / "metadata_center_transaction.json").exists():
-            raise ValueError(
-                "Hay un guardado pendiente. Abrí el etiquetador y reintentá."
-            )
-        labels = read_label_rows(metadata)
-        review = json.loads((ANNOTATIONS / "metadata_center_review.json").read_text())
-
-    statuses = {image_key(row): row["status"] for row in review["records"]}
-    if statuses.keys() != {image_key(row) for row in labels}:
-        raise ValueError(
-            "El estado de revisión no coincide con el inventario de Mathi."
-        )
     return [
-        {**row, "status": statuses[image_key(row)]}
-        for row in labels
+        {**row, "status": status}
+        for row, status in read_label_reviews(CENTER_METADATA)
         if row["tower_id"] not in EXCLUDED_TOWERS
     ]
+
+
+def test_annotation_rows():
+    return [row for row in annotation_rows() if row["split"] == "test"]
 
 
 def synthetic_rows(manifests, train, run_dir):
@@ -105,7 +99,7 @@ def synthetic_rows(manifests, train, run_dir):
     return list(variants.values())
 
 
-def download_synthetic(source, run_dir, cache_dir, train, count, *, local_fallback):
+def download_synthetic(source, run_dir, cache_dir, train, count):
     from huggingface_hub import HfApi, hf_hub_download, snapshot_download
     from huggingface_hub.errors import HfHubHTTPError, RemoteEntryNotFoundError
 
@@ -124,11 +118,6 @@ def download_synthetic(source, run_dir, cache_dir, train, count, *, local_fallba
             )
         )
     except RemoteEntryNotFoundError as exc:
-        if local_fallback and LOCAL_SYNTHETIC.is_file():
-            print(
-                f"El lote aún no está publicado. Usando {LOCAL_SYNTHETIC}.", flush=True
-            )
-            return synthetic_rows((LOCAL_SYNTHETIC,), train, run_dir)[:count]
         raise ValueError(f"Falta publicar {remote_manifest} en {repo_id}.") from exc
     except HfHubHTTPError as exc:
         raise ValueError(f"No se pudo abrir {repo_id} en Hugging Face: {exc}") from exc
@@ -215,7 +204,7 @@ def export_synthetic(manifest, destination):
     print(f"{len(rows)} variantes exportadas a {destination}", flush=True)
 
 
-def prepare(run_dir, config, manifests, limit, hf_source, cache_dir, *, local_fallback):
+def prepare(run_dir, config, manifests, limit, hf_source, cache_dir):
     from src.preprocessing.center_detection import prepare_data
     from src.preprocessing.center_detection.split import load_center_regions
 
@@ -237,15 +226,16 @@ def prepare(run_dir, config, manifests, limit, hf_source, cache_dir, *, local_fa
     if limit:
         if manifests:
             variants = synthetic_rows(manifests, train, run_dir)[:limit]
-        else:
+        elif hf_source["repo_id"] and hf_source["manifest"]:
             variants = download_synthetic(
                 hf_source,
                 run_dir,
                 cache_dir,
                 train,
                 limit,
-                local_fallback=local_fallback,
             )
+        else:
+            variants = synthetic_rows((CENTER_SYNTHETIC_METADATA,), train, run_dir)[:limit]
     if len(variants) < limit:
         raise ValueError(
             f"Se necesitan {limit} sintéticas de Train y hay {len(variants)}."
@@ -276,6 +266,47 @@ def prepare(run_dir, config, manifests, limit, hf_source, cache_dir, *, local_fa
     )
 
 
+def refresh_validation(crops, dataset_dir):
+    """Actualiza las etiquetas de Val en la grilla de recortes existente."""
+    import numpy as np
+
+    validation = {
+        (ANNOTATIONS / row["image_root"] / row["file_name"]).resolve(): row
+        for row in annotation_rows()
+        if row["split"] == "val" and row["status"] == "reviewed"
+    }
+    parents = {
+        (dataset_dir / row["parent_image"]).resolve()
+        for row in crops
+        if row["split"] == "val"
+    }
+    if not validation or parents != validation.keys():
+        raise ValueError(
+            "Cambiaron las fotos de Val. Prepará los recortes en otro --run-dir."
+        )
+
+    for row in crops:
+        if row["split"] != "val":
+            continue
+        original = validation[(dataset_dir / row["parent_image"]).resolve()]
+        x, y = row["crop_origin"]
+        width, height = row["valid_width"], row["valid_height"]
+        objects = {}
+        for kind in ("center", "ignore"):
+            points = np.asarray(original["objects"].get(kind, [])).reshape(-1, 2)
+            local = points - (x, y)
+            inside = ((local >= 0) & (local < (width, height))).all(axis=1)
+            if kind == "center" or inside.any():
+                objects[kind] = local[inside].tolist()
+        row["objects"] = objects
+        regions = np.asarray(original.get("ignore_regions_xyxy", [])).reshape(-1, 4)
+        local = np.clip(regions - (x, y, x, y), 0, (width, height, width, height))
+        inside = (local[:, 2:] > local[:, :2]).all(axis=1)
+        row.pop("ignore_regions_xyxy", None)
+        if inside.any():
+            row["ignore_regions_xyxy"] = local[inside].tolist()
+
+
 def experiment_datasets(data, synthetic_manifest, counts):
     variants = read_label_rows(synthetic_manifest)
     if len(variants) < max(counts):
@@ -289,6 +320,7 @@ def experiment_datasets(data, synthetic_manifest, counts):
         for row in variants[: max(counts)]
     ]
     crops = read_label_rows(data)
+    refresh_validation(crops, data.parent)
     synthetic_crops = {
         row["file_name"]: (data.parent / row["parent_image"]).resolve()
         for row in crops
@@ -322,6 +354,11 @@ def run_experiment(config, data, run_dir, device):
     name = config["name"]
     project = run_dir / "models"
     print(f"Entrenando {name}", flush=True)
+    print(
+        f"Val: F1@{config['val_match_radius']:g}, "
+        f"fusión {config['val_merge_radius']:g} px, confianza {config['val_confidence']:g}.",
+        flush=True,
+    )
     settings = {**config, "data": str(data), "project": str(project)}
     # Las variantes ya están incluidas en el dataset de recortes.
     return train("center-voting", "imagenet", settings, device)
@@ -330,7 +367,7 @@ def run_experiment(config, data, run_dir, device):
 def prepare_test(run_dir):
     from src.preprocessing.center_detection.split import load_center_regions
 
-    test_rows = [row for row in annotation_rows() if row["split"] == "test"]
+    test_rows = test_annotation_rows()
     ensure_originals(test_rows)
     rows = [
         {**row, "image_root": relpath(ANNOTATIONS / row["image_root"], run_dir)}
@@ -341,7 +378,7 @@ def prepare_test(run_dir):
     load_center_regions(test, "test")
     statuses = dict(Counter(row["status"] for row in rows))
     digest = sha256(test.read_bytes()).hexdigest()
-    print(f"Test completo: {len(rows)} fotos ({statuses}).", flush=True)
+    print(f"Test con propuestas de IA: {len(rows)} fotos ({statuses}).", flush=True)
     return test, {"test_manifest_sha256": digest, "test_review_status": statuses}
 
 
@@ -353,19 +390,25 @@ def evaluate_best(config, best, test, test_info, device):
         "center-voting", best, device=device, backbone=config["backbone"]
     )
     cropper = Cropper(CropConfig(**load_config(ROOT / config["cropping"])["crop"]))
+    protocol = {
+        "confidence": config["val_confidence"],
+        "match_radius": config["val_match_radius"],
+        "merge_radius": config["val_merge_radius"],
+    }
     metrics = model.evaluate(
         test,
         "test",
-        confidence=config["val_confidence"],
-        match_radius=config["val_match_radius"],
-        merge_radius=config["val_merge_radius"],
         cropper=cropper,
+        **protocol,
     )
     report = {key: value if isfinite(value) else None for key, value in metrics.items()}
     report.update(test_info)
+    report.update(protocol)
     atomic_write(best.parent / "test_metrics.json", json.dumps(report, indent=2) + "\n")
     print(
-        f"Test {config['name']}: F1 {metrics['f1']:.4f}. Checkpoint: {best}", flush=True
+        f"Test {config['name']}: F1@{protocol['match_radius']:g} {metrics['f1']:.4f} "
+        f"(fusión {protocol['merge_radius']:g} px). Checkpoint: {best}",
+        flush=True,
     )
 
 
@@ -374,7 +417,7 @@ def main():
     experiments = {row["name"]: row for row in suite["experiments"]}
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--list", action="store_true", help="Lista los seis experimentos."
+        "--list", action="store_true", help="Lista los experimentos."
     )
     parser.add_argument(
         "--experiment",
@@ -387,7 +430,9 @@ def main():
         "--prepare-only", action="store_true", help="Prepara los recortes."
     )
     mode.add_argument(
-        "--evaluate-only", action="store_true", help="Evalúa best.pt en todo Test."
+        "--evaluate-only",
+        action="store_true",
+        help="Evalúa best.pt en Test con propuestas de IA.",
     )
     parser.add_argument(
         "--run-dir",
@@ -399,7 +444,7 @@ def main():
         "--synthetic",
         type=Path,
         action="append",
-        help="Usa manifiestos locales. Repetí para usar varios.",
+        help="Reemplaza el manifiesto sintético incluido en las anotaciones. Repetí para usar varios.",
     )
     parser.add_argument("--hf-repo", help="Repositorio de datasets de Hugging Face.")
     parser.add_argument("--hf-manifest", help="Ruta del JSONL dentro del repositorio.")
@@ -416,13 +461,15 @@ def main():
 
     base = {**load_config(CONFIG.parent / suite["base"]), **suite["common"]}
     hf_source = {
-        "repo_id": args.hf_repo or suite["hugging_face"]["repo_id"],
-        "manifest": args.hf_manifest or suite["hugging_face"]["manifest"],
+        "repo_id": args.hf_repo,
+        "manifest": args.hf_manifest,
         "revision": args.hf_revision,
     }
     custom_hf = bool(args.hf_repo or args.hf_manifest or args.hf_revision)
     if args.synthetic and custom_hf:
         parser.error("Usá --synthetic para archivos locales o las opciones --hf-*.")
+    if custom_hf and not (args.hf_repo and args.hf_manifest):
+        parser.error("Para usar Hugging Face, indicá --hf-repo y --hf-manifest.")
     if args.list:
         for name, experiment in experiments.items():
             print(f"{name} ({experiment['synthetic_count']} imágenes sintéticas)")
@@ -485,9 +532,8 @@ def main():
                     limit,
                     hf_source,
                     run_dir / "downloads",
-                    local_fallback=not custom_hf,
                 )
-            except ValueError as exc:
+            except (OSError, ValueError) as exc:
                 parser.error(str(exc))
             print(f"Dataset preparado: {data}", flush=True)
 
@@ -513,10 +559,13 @@ def main():
             report = output / "test_metrics.json"
             best = output / "best.pt"
             if best.is_file() and report.is_file():
-                if (
-                    json.loads(report.read_text()).get("test_manifest_sha256")
-                    == test_info["test_manifest_sha256"]
-                ):
+                previous = json.loads(report.read_text())
+                same_manifest = previous.get("test_manifest_sha256") == test_info["test_manifest_sha256"]
+                same_protocol = all(
+                    previous.get(metric) == config[f"val_{metric}"]
+                    for metric in ("confidence", "match_radius", "merge_radius")
+                )
+                if same_manifest and same_protocol:
                     print(f"{name} ya completado. Métricas: {report}")
                     continue
             elif output.exists():
