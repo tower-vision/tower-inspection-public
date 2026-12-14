@@ -3,7 +3,6 @@
 import argparse
 import hashlib
 import json
-import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -73,49 +72,6 @@ def process(item, directory, seed, version=4):
     }
     reconstruct(directory, record, photo)
     return record
-
-
-def comparison_pairs(directory, records, previous):
-    """Solo comparar el mismo trazo sobre la misma versión del original."""
-
-    def key(r, m):
-        return (
-            r["source_version"],
-            m["style"],
-            m["surface"],
-            tuple(m["anchor"]),
-            m["seed"],
-        )
-
-    refs = {}
-    for line in (previous / "variants.jsonl").read_text().splitlines():
-        row = json.loads(line)
-        if row.get("renderer", 3) != 3:
-            raise ValueError("El lote para comparar debe usar la versión 3.")
-        for mark in row["marks"]:
-            refs[key(row, mark)] = previous / mark["pair"]
-    pairs = {}
-    for row in records:
-        for mark in row["marks"]:
-            path = refs.get(key(row, mark))
-            if path and path.is_file():
-                pairs[mark["pair"]] = Path(os.path.relpath(path, directory)).as_posix()
-    return pairs
-
-
-def gallery(directory, records, previous=None):
-    template = (Path(wear.__file__).with_name("wear_gallery.html")).read_text(
-        encoding="utf-8"
-    )
-    payload = json.dumps(records).replace("<", r"\u003c")
-    html = template.replace(
-        "__STYLES__", json.dumps(wear.LABELS | wear.JOINT_LABELS)
-    ).replace("__RECORDS__", payload)
-    comparisons = comparison_pairs(directory, records, previous) if previous else {}
-    html = html.replace(
-        "__COMPARISONS__", json.dumps(comparisons).replace("<", r"\u003c")
-    )
-    storage.atomic_write(directory / "index.html", html)
 
 
 def reconstruct(directory, record, original):
@@ -191,12 +147,7 @@ def main():
     parser.add_argument("--seed", type=int, default=427)
     parser.add_argument("--workers", type=int, default=3)
     parser.add_argument("--export-train", type=Path)
-    parser.add_argument(
-        "--compare-v3", type=Path, help="Carpeta con los pares y variants.jsonl de V3"
-    )
     args = parser.parse_args()
-    if args.compare_v3 and (args.version != 4 or args.export_train):
-        parser.error("--compare-v3 solo se usa al generar V4.")
     cv2.setNumThreads(1)
     originals = reviewed()
     folder = args.output
@@ -225,7 +176,6 @@ def main():
     if len(records) != len(originals):
         raise ValueError("Cobertura incompleta")
     synthetic._publish(manifest, records)
-    gallery(folder, records, args.compare_v3)
 
 
 if __name__ == "__main__":

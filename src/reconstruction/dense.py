@@ -1,4 +1,4 @@
-"""Densificación MVS con el CLI de COLMAP, limpieza y mallado Poisson."""
+"""Densificación MVS con el CLI de COLMAP y limpieza de la nube."""
 
 import shutil
 import subprocess
@@ -86,64 +86,6 @@ def clean_cloud(
         cloud = cloud.voxel_down_sample(voxel_size)
     cloud, _ = cloud.remove_statistical_outlier(nb_neighbors, std_ratio)
     return cloud
-
-
-def poisson_mesh(
-    cloud: o3d.geometry.PointCloud,
-    depth: int,
-    density_quantile: float,
-    point_weight: float = 2.0,
-    linear_fit: bool = False,
-) -> o3d.geometry.TriangleMesh:
-    """
-    Reconstruye una malla Poisson y descarta vértices de baja densidad.
-
-    Conviene recortar la nube a la región de interés para que la resolución permita
-    representar las barras. Conserva las normales orientadas si ya existen.
-
-    Args:
-        cloud (o3d.geometry.PointCloud): Nube de entrada; si faltan normales, las estima
-            y orienta sobre esta nube.
-        depth (int): Profundidad del octree; la grilla cubre la nube con hasta 2**depth
-            celdas por lado.
-        density_quantile (float): Cuantil de densidad por debajo del cual se eliminan
-            vértices.
-        point_weight (float): Peso de ajuste a los puntos; un valor mayor reduce el
-            suavizado.
-        linear_fit (bool): Si se interpola linealmente la posición de los vértices
-            dentro de cada celda.
-
-    Returns:
-        o3d.geometry.TriangleMesh: Malla filtrada con normales por vértice.
-    """
-    if not cloud.has_normals():
-        cloud.estimate_normals()
-        cloud.orient_normals_consistent_tangent_plane(k=30)
-    mesh, densities = o3d.geometry.TriangleMesh.create_from_point_cloud_poisson(
-        cloud, depth=depth, point_weight=point_weight, linear_fit=linear_fit
-    )
-    densities = np.asarray(densities)
-    mesh.remove_vertices_by_mask(densities < np.quantile(densities, density_quantile))
-    mesh.compute_vertex_normals()
-    return mesh
-
-
-def simplify_mesh(mesh: o3d.geometry.TriangleMesh, target_triangles: int):
-    """
-    Reduce los triángulos de una malla mediante decimación cuádrica.
-
-    Args:
-        mesh (o3d.geometry.TriangleMesh): Malla original que se desea simplificar.
-        target_triangles (int): Número objetivo de triángulos para la malla resultante.
-
-    Returns:
-        o3d.geometry.TriangleMesh: Malla simplificada, sin vértices sueltos y con
-            normales recalculadas.
-    """
-    simple = mesh.simplify_quadric_decimation(target_triangles)
-    simple.remove_unreferenced_vertices()
-    simple.compute_vertex_normals()
-    return simple
 
 
 def crop_square(cloud, center, half_side: float, angle_deg: float, top: float, margin=0.05):

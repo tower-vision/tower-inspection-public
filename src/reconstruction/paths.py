@@ -22,12 +22,12 @@ def t02_reconstruction(raw: Path, results: Path) -> T02Reconstruction:
         summary = json.loads(surface_summary.read_text(encoding="utf-8"))
         sparse_dir = summary["config"]["sparse_dir"]
         if not sparse_dir:
-            raise ValueError(f"El mallado {surface} se generó sin --sparse.")
+            raise ValueError(f"La nube limpia {surface} se generó sin --sparse.")
         sparse = Path(sparse_dir)
         fused = Path(summary["fused"])
         if not sparse.is_dir() or not fused.is_file():
             raise FileNotFoundError(
-                f"El mallado {surface} referencia archivos faltantes: {sparse}, {fused}."
+                f"La nube limpia {surface} referencia archivos faltantes: {sparse}, {fused}."
             )
         return T02Reconstruction(sparse, fused, surface)
 

@@ -63,8 +63,8 @@ def damages_figure(view, frame, points, title: str = "Daños detectados sobre la
 
 
 def hits_trace(X, name="hits", color="#e8751a", size=5):
-    """Traza plotly (Scatter3d) para sumar a ``viz.plot_mesh_3d``. ``X`` debe estar
-    en el marco de la malla mostrada (usar ``apply_frame`` si se transformó)."""
+    """Traza plotly (Scatter3d) para sumar a una figura 3D de la torre. ``X`` debe
+    estar en el marco de la nube mostrada (usar ``apply_frame`` si se transformó)."""
     import plotly.graph_objects as go
 
     X = np.atleast_2d(X)

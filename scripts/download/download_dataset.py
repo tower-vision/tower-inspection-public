@@ -8,11 +8,9 @@ Solo detection o torres específicas:
     .venv/bin/python scripts/download/download_dataset.py --include "*/detection/*"
     .venv/bin/python scripts/download/download_dataset.py --include "T01/*" "T02/*"
 
-Solo imágenes de detección reales en data/raw/ y sintéticas en data/synthetic/:
+Solo imágenes de detección reales en data/raw/:
     .venv/bin/python scripts/download/download_dataset.py \
       --include "T*/detection/*.[jJ][pP][gG]" "T*/detection/*.[pP][nN][gG]"
-    .venv/bin/python scripts/download/download_dataset.py \
-      --include "synthetic/T*/*.[jJ][pP][gG]" --output-dir data
 
 Máscaras, etiquetas revisadas, manifiesto y fotos; prefiere detection:
     .venv/bin/python scripts/download/download_dataset.py --segmentation

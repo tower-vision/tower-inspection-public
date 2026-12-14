@@ -1,7 +1,6 @@
-"""Densificación y mallado a partir de una salida de reconstruct() o de una nube."""
+"""Densificación y limpieza a partir de una salida de reconstruct() o de una nube."""
 
 import json
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -9,13 +8,7 @@ import open3d as o3d
 import pycolmap
 
 from src.pipelines.reconstruct import _write_json
-from src.reconstruction.dense import (
-    clean_cloud,
-    crop_square,
-    densify,
-    poisson_mesh,
-    simplify_mesh,
-)
+from src.reconstruction.dense import clean_cloud, crop_square, densify
 from src.reconstruction.sfm import tower_frame
 
 
@@ -24,47 +17,32 @@ def densify_reconstruction(
     output_dir: Path | str,
     max_image_size: int = 2400,
     voxel_size: float = 0.0,
-    poisson_depth: int = 10,
-    density_quantile: float = 0.05,
-    point_weight: float = 2.0,
-    linear_fit: bool = False,
     sparse_dir: Path | str | None = None,
     region: dict | None = None,
-    preview_triangles: int | None = None,
 ) -> Path:
     """
-    Densifica, limpia y malla una reconstrucción en una carpeta nueva.
+    Densifica y limpia una reconstrucción en una carpeta nueva.
 
-    Escribe cleaned.ply y mesh.ply, y genera mvs/fused.ply si ejecuta MVS. Con una
+    Escribe cleaned.ply y genera mvs/fused.ply si ejecuta MVS. Con una
     entrada PLY usa esa nube sin copiarla. El recorte vuelve al sistema de COLMAP para
     mantener la alineación con las poses de las cámaras. La entrada se conserva sin
     cambios.
 
     Args:
         input_path (Path | str): Carpeta generada por reconstruct para ejecutar MVS con
-            GPU, o archivo PLY ya denso para limpiar y mallar.
+            GPU, o archivo PLY ya denso para limpiar.
         output_dir (Path | str): Carpeta nueva de resultados, sin contener ni estar
             dentro de la entrada.
         max_image_size (int): Dimensión máxima en píxeles de las imágenes para MVS.
         voxel_size (float): Tamaño del vóxel de submuestreo; un valor no positivo lo
             omite.
-        poisson_depth (int): Profundidad del octree de Poisson; controla la resolución
-            de la malla.
-        density_quantile (float): Cuantil de densidad por debajo del cual se eliminan
-            vértices.
-        point_weight (float): Peso de ajuste de Poisson a los puntos; valores mayores
-            suavizan menos.
-        linear_fit (bool): Si se interpola linealmente la posición de los vértices de
-            Poisson.
         sparse_dir (Path | str | None): Modelo SfM para orientar el recorte. Se infiere
             al usar una carpeta de reconstruct.
         region (dict | None): Argumentos de crop_square (center, half_side, angle_deg,
             top y margin opcional) en el sistema de la torre; None no recorta.
-        preview_triangles (int | None): Objetivo de triángulos de mesh_preview.ply; None
-            omite esa salida.
 
     Returns:
-        Path: Ruta absoluta al summary.json de densificación y mallado.
+        Path: Ruta absoluta al summary.json de la densificación.
     """
     input_path = Path(input_path).resolve()
     output_dir = Path(output_dir).resolve()
@@ -90,9 +68,6 @@ def densify_reconstruction(
         fused_path = input_path
     if input_path.is_dir() and sparse_dir is None:
         sparse_dir = input_dir / "sparse" / str(model_id)
-    # El visor busca cameras.json junto a cada PLY para dibujar las tomas.
-    if (input_dir / "cameras.json").is_file():
-        shutil.copy2(input_dir / "cameras.json", output_dir / "cameras.json")
 
     fused = o3d.io.read_point_cloud(str(fused_path))
     cloud = fused
@@ -103,19 +78,7 @@ def densify_reconstruction(
         cloud = crop_square(o3d.geometry.PointCloud(fused).transform(frame), **region)
         cloud.transform(np.linalg.inv(frame))
     cleaned = clean_cloud(cloud, voxel_size=voxel_size)
-    mesh = poisson_mesh(
-        cleaned,
-        depth=poisson_depth,
-        density_quantile=density_quantile,
-        point_weight=point_weight,
-        linear_fit=linear_fit,
-    )
     o3d.io.write_point_cloud(str(output_dir / "cleaned.ply"), cleaned)
-    o3d.io.write_triangle_mesh(str(output_dir / "mesh.ply"), mesh)
-    preview = None
-    if preview_triangles is not None:
-        preview = simplify_mesh(mesh, preview_triangles)
-        o3d.io.write_triangle_mesh(str(output_dir / "mesh_preview.ply"), preview)
 
     summary_path = output_dir / "summary.json"
     _write_json(
@@ -126,20 +89,12 @@ def densify_reconstruction(
             "config": {
                 "max_image_size": max_image_size,
                 "voxel_size": voxel_size,
-                "poisson_depth": poisson_depth,
-                "density_quantile": density_quantile,
-                "point_weight": point_weight,
-                "linear_fit": linear_fit,
                 "sparse_dir": None if sparse_dir is None else str(sparse_dir),
                 "region": region,
-                "preview_triangles": preview_triangles,
             },
             "num_fused_points": len(fused.points),
             "num_region_points": len(cloud.points),
             "num_cleaned_points": len(cleaned.points),
-            "num_mesh_vertices": len(mesh.vertices),
-            "num_mesh_triangles": len(mesh.triangles),
-            "num_preview_triangles": None if preview is None else len(preview.triangles),
         },
     )
     return summary_path

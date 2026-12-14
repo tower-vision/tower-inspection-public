@@ -75,7 +75,7 @@ def locate_points_dense(
     min_points: int = 5,
     depth_band: float = 0.03,
 ) -> pd.DataFrame:
-    """Eleva puntos 2D a 3D con la nube densa, sin pasar por la malla.
+    """Eleva puntos 2D a 3D con la nube densa de la torre.
 
     La nube (``cloud``, array N×3 en el marco de COLMAP) se proyecta en la foto.
     Para cada punto anotado se toman los puntos de la nube que caen a menos de

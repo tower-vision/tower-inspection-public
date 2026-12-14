@@ -22,14 +22,17 @@ def load_config(config_path: Path) -> dict:
     return config
 
 
+REFERENCE_CHECKPOINT = "center_detection/entrenamientos_patru/resnet18_sinteticas_300/best.pt"
+
+
 def center_voting_checkpoint(root: Path, weights: Path | None = None) -> Path:
-    """Resuelve un checkpoint explícito o el de la receta de referencia."""
+    """Resuelve un checkpoint explícito o el de referencia publicado en weights/."""
     if weights is None:
-        config = load_config(root / "config/center_detection/base.yaml")
-        weights = root / config["project"] / config["name"] / "best.pt"
+        weights = root / "weights" / REFERENCE_CHECKPOINT
     if not weights.is_file():
         raise FileNotFoundError(
-            f"Falta el checkpoint {weights}. Entrená Center Voting con "
-            "config/center_detection/experiments.yaml o indicá un checkpoint local."
+            f"Falta el checkpoint {weights}. Descargalo con "
+            f'scripts/download/download_weights.py --include "{REFERENCE_CHECKPOINT}" '
+            "o indicá un checkpoint local."
         )
     return weights

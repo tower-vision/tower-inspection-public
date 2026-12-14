@@ -213,7 +213,7 @@ def plot_groups(
 
     Solo visual. Devuelve (puntos, etiquetas): ``puntos`` trae ``n`` (detecciones que junta),
     las columnas de soporte multivista y ``confirmado``; ``etiquetas`` dice a qué punto va
-    cada impacto ubicado (``hits`` sin los ``no_hit``, en orden), como pide el visor.
+    cada impacto ubicado (``hits`` sin los ``no_hit``, en orden).
     """
     located = hits.dropna(subset=["X", "Y", "Z"]).reset_index(drop=True)
     groups, rep_of = fd.group_detections(
