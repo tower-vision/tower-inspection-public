@@ -158,7 +158,10 @@ def load_or_detect(
 
 
 def manual_centers(path: Path, scene: Scene, tower: str = "T02") -> pd.DataFrame:
-    """Centros marcados a mano en las fotos de la torre que tienen pose."""
+    """Centros anotados en las fotos de la torre que tienen pose.
+
+    Incluye las fotos revisadas y las que conservan propuestas de IA pendientes.
+    """
     ann = pd.read_json(path, lines=True)
     ann = ann[(ann.tower_id == tower) & (ann.center_source == "manual")]
     names = {scene.index[name].name: name for name in scene.names}
@@ -236,7 +239,7 @@ def plot_groups(
 def compare_with_manual(
     hits: pd.DataFrame, gt_hits: pd.DataFrame, eps: float, min_fotos: int
 ) -> pd.DataFrame:
-    """Daños 3D del modelo contra los de los centros manuales, en las mismas fotos revisadas."""
+    """Daños 3D del modelo contra los de los centros anotados, en las mismas fotos."""
     gt_damages, _ = fd.cluster_hits(gt_hits, eps)
     sub = hits[hits.image.isin(set(gt_hits.image))].reset_index(drop=True)
     pred, labels = fd.cluster_hits(sub, eps, score_col="confidence")
