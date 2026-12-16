@@ -202,6 +202,7 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         "synthetic_data": None,
         "synthetic_fraction": None,
         "match_real_epoch_size": False,
+        "train_epoch_size": None,
         "validation": True,
         "balance_towers": True,
         "warmup_epochs": 0,
@@ -232,6 +233,7 @@ def fit(model: CenterVotingDetector, config: dict, device: str) -> Path:
         synthetic_data=config["synthetic_data"],
         synthetic_fraction=config["synthetic_fraction"],
         match_real_epoch_size=config["match_real_epoch_size"],
+        train_epoch_size=config["train_epoch_size"],
         validation=config["validation"],
         balance_towers=config["balance_towers"],
     )

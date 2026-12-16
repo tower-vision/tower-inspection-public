@@ -167,6 +167,7 @@ def _build_train_sampler(
     balance_towers: bool,
     synthetic_fraction: float | None,
     match_real_epoch_size: bool,
+    train_epoch_size: int | None = None,
 ) -> WeightedRandomSampler | None:
     """Balancea por torre y ajusta el peso total de los recortes sintéticos."""
     towers = [tower for _, _, tower, _ in samples]
@@ -178,7 +179,9 @@ def _build_train_sampler(
     is_synthetic = [source == "synthetic" for _, _, _, source in samples]
     real_count = is_synthetic.count(False)
     has_both_sources = 0 < real_count < len(samples)
-    epoch_size = real_count if match_real_epoch_size else len(samples)
+    epoch_size = train_epoch_size
+    if epoch_size is None:
+        epoch_size = real_count if match_real_epoch_size else len(samples)
     if epoch_size == 0:
         raise ValueError("match_real_epoch_size requiere recortes reales")
 
@@ -216,9 +219,15 @@ class CenterDataModule:
         synthetic_data: Path | str | None = None,
         synthetic_fraction: float | None = None,
         match_real_epoch_size: bool = False,
+        train_epoch_size: int | None = None,
         validation: bool = True,
         balance_towers: bool = True,
     ) -> None:
+        if train_epoch_size is not None:
+            if type(train_epoch_size) is not int or train_epoch_size < 1:
+                raise ValueError("train_epoch_size debe ser un entero positivo")
+            if match_real_epoch_size:
+                raise ValueError("Elegí train_epoch_size o match_real_epoch_size")
         if synthetic_fraction is not None and (
             type(synthetic_fraction) not in (int, float)
             or not 0 <= synthetic_fraction <= 1
@@ -242,6 +251,7 @@ class CenterDataModule:
             balance_towers=balance_towers,
             synthetic_fraction=synthetic_fraction,
             match_real_epoch_size=match_real_epoch_size,
+            train_epoch_size=train_epoch_size,
         )
         self.train_dataset = CenterDataset(
             [(row.path, row.points) for row in train_samples],

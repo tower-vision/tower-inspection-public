@@ -57,6 +57,7 @@ def prepare_data(
     synthetic_data: Path | str | None = None,
     masks_dir: Path | None = None,
     validation: bool = True,
+    pair_synthetic_windows: bool = False,
 ) -> Path:
     """Prepara recortes a escala original y devuelve su manifiesto JSONL.
 
@@ -141,7 +142,13 @@ def prepare_data(
                             if positive
                             else training.neg_min_empty
                         )
-                        rng = random.Random(f"{training.seed}:{identity}")
+                        # En ablaciones, la carpeta cambia pero la foto/semilla no.
+                        key = (
+                            path.name
+                            if pair_synthetic_windows and source == "synthetic"
+                            else identity
+                        )
+                        rng = random.Random(f"{training.seed}:{key}")
                         candidates = positive + rng.sample(
                             negative, min(quota, len(negative))
                         )

@@ -1,4 +1,4 @@
-"""Prepara las anotaciones de centros, entrena los experimentos y evalúa Test."""
+"""Prepara las anotaciones de centros, entrena los experimentos y evalúa Val."""
 
 import argparse
 import json
@@ -28,7 +28,7 @@ from src.utils.config import load_config
 
 CONFIG = ROOT / "config/center_detection/experiments.yaml"
 ANNOTATIONS = CENTER_METADATA.parent
-RUN_DIR = ROOT / "runs/center_detection/experiments"
+RUN_DIR = ROOT / "runs/center_detection/v5_epoch_budget"
 
 
 def image_key(row):
@@ -334,17 +334,17 @@ def experiment_datasets(data, synthetic_manifest, counts):
     for count in sorted(counts):
         allowed = set(sources[:count])
         target = data.with_name(f"metadata_center_sinteticas_{count}.jsonl")
-        write_manifest(
-            target,
-            [
-                row
-                for row in crops
-                if row["source"] != "synthetic"
-                or synthetic_crops[row["file_name"]] in allowed
-            ],
-        )
-        datasets[count] = target
-        print(f"Dataset con {count} imágenes sintéticas: {target}", flush=True)
+        selected = [
+            row
+            for row in crops
+            if row["source"] != "synthetic"
+            or synthetic_crops[row["file_name"]] in allowed
+        ]
+        write_manifest(target, selected)
+        train_crops = sum(row["split"] == "train" for row in selected)
+        real_crops = sum(row["split"] == "train" and row["source"] == "real" for row in selected)
+        datasets[count] = target, train_crops, real_crops
+        print(f"Dataset con {count} imágenes sintéticas y {train_crops} recortes de Train: {target}", flush=True)
     return datasets
 
 
@@ -383,31 +383,40 @@ def prepare_test(run_dir):
 
 
 def evaluate_best(config, best, test, test_info, device):
+    """Evalúa un checkpoint final reentrenado con Train + Val."""
+    evaluate_checkpoint(config, best, test, "test", test_info, device)
+
+
+def evaluate_checkpoint(config, checkpoint, data, split, info, device):
     from src.cropping import CropConfig, Cropper
     from src.models.factory import create_model
 
     model = create_model(
-        "center-voting", best, device=device, backbone=config["backbone"]
+        "center-voting", checkpoint, device=device, backbone=config["backbone"]
     )
-    cropper = Cropper(CropConfig(**load_config(ROOT / config["cropping"])["crop"]))
+    if split == "test":
+        geometry = {"cropper": Cropper(CropConfig(**load_config(ROOT / config["cropping"])["crop"]))}
+    else:
+        geometry = {"imgsz": config["imgsz"]}
     protocol = {
         "confidence": config["val_confidence"],
         "match_radius": config["val_match_radius"],
         "merge_radius": config["val_merge_radius"],
     }
     metrics = model.evaluate(
-        test,
-        "test",
-        cropper=cropper,
+        data,
+        split,
+        **geometry,
         **protocol,
     )
     report = {key: value if isfinite(value) else None for key, value in metrics.items()}
-    report.update(test_info)
+    report.update(info)
     report.update(protocol)
-    atomic_write(best.parent / "test_metrics.json", json.dumps(report, indent=2) + "\n")
+    report["split"] = split
+    atomic_write(checkpoint.parent / f"{split}_metrics.json", json.dumps(report, indent=2) + "\n")
     print(
-        f"Test {config['name']}: F1@{protocol['match_radius']:g} {metrics['f1']:.4f} "
-        f"(fusión {protocol['merge_radius']:g} px). Checkpoint: {best}",
+        f"{split.capitalize()} {config['name']}: F1@{protocol['match_radius']:g} {metrics['f1']:.4f} "
+        f"(fusión {protocol['merge_radius']:g} px). Checkpoint: {checkpoint}",
         flush=True,
     )
 
@@ -432,7 +441,7 @@ def main():
     mode.add_argument(
         "--evaluate-only",
         action="store_true",
-        help="Evalúa best.pt en Test con propuestas de IA.",
+        help="Evalúa best.pt sobre los recortes de Val.",
     )
     parser.add_argument(
         "--run-dir",
@@ -478,27 +487,19 @@ def main():
     run_dir = args.run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
     selected = list(dict.fromkeys(args.experiment or experiments))
+    if args.evaluate_only:
+        available = [name for name in selected if (run_dir / "models" / name / "best.pt").is_file()]
+        if not available or (args.experiment and len(available) != len(selected)):
+            missing = ", ".join(name for name in selected if name not in available)
+            parser.error(f"No se encontró best.pt para: {missing}.")
+        selected = available
     counts = {experiments[name]["synthetic_count"] for name in selected}
+    counts.update(
+        reference
+        for name in selected
+        if (reference := experiments[name].get("epoch_reference_synthetic_count")) is not None
+    )
     with file_lock(run_dir / ".lock"):
-        if args.evaluate_only:
-            checkpoints = {
-                name: run_dir / "models" / name / "best.pt" for name in selected
-            }
-            available = {
-                name: path for name, path in checkpoints.items() if path.is_file()
-            }
-            if not available or (
-                args.experiment and available.keys() != checkpoints.keys()
-            ):
-                missing = ", ".join(checkpoints.keys() - available.keys())
-                parser.error(f"No se encontró best.pt para: {missing}.")
-            test, test_info = prepare_test(run_dir)
-            for name, best in available.items():
-                evaluate_best(
-                    {**base, **experiments[name]}, best, test, test_info, args.device
-                )
-            return
-
         # Reutiliza los recortes de un lote suficiente para la selección.
         prepared = [run_dir, *sorted((run_dir / "prepared").glob("*"))]
         limit = max(counts)
@@ -540,42 +541,47 @@ def main():
         synthetic_manifest = prepared_dir / "synthetic.jsonl"
         if args.export_synthetic:
             export_synthetic(synthetic_manifest, args.export_synthetic.resolve())
-        if args.prepare_only:
-            if args.experiment:
-                try:
-                    experiment_datasets(data, synthetic_manifest, counts)
-                except ValueError as exc:
-                    parser.error(str(exc))
-            return
         try:
             datasets = experiment_datasets(data, synthetic_manifest, counts)
         except ValueError as exc:
             parser.error(str(exc))
-        test, test_info = prepare_test(run_dir)
+        if args.prepare_only:
+            return
         for name in selected:
             output = run_dir / "models" / name
             config = {**base, **experiments[name]}
             count = config.pop("synthetic_count")
-            report = output / "test_metrics.json"
+            reference = config.pop("epoch_reference_synthetic_count", None)
+            data, train_crops, real_crops = datasets[count]
+            if reference is not None:
+                config["train_epoch_size"] = datasets[reference][1]
+            default_epoch_size = real_crops if config["match_real_epoch_size"] else train_crops
+            epoch_size = config.get("train_epoch_size", default_epoch_size)
+            report = output / "val_metrics.json"
             best = output / "best.pt"
-            if best.is_file() and report.is_file():
+            info = {
+                "dataset_manifest_sha256": sha256(data.read_bytes()).hexdigest(),
+                "evaluation_unit": "crop",
+                "train_samples_per_epoch": epoch_size,
+            }
+            if best.is_file() and report.is_file() and not args.evaluate_only:
                 previous = json.loads(report.read_text())
-                same_manifest = previous.get("test_manifest_sha256") == test_info["test_manifest_sha256"]
-                same_protocol = all(
+                if previous.get("dataset_manifest_sha256") == info["dataset_manifest_sha256"] and all(
                     previous.get(metric) == config[f"val_{metric}"]
                     for metric in ("confidence", "match_radius", "merge_radius")
-                )
-                if same_manifest and same_protocol:
+                ):
                     print(f"{name} ya completado. Métricas: {report}")
                     continue
-            elif output.exists():
+            completed = best.is_file() and (report.is_file() or (output / "test_metrics.json").is_file())
+            if not args.evaluate_only and not completed and output.exists():
                 parser.error(
                     f"Corrida incompleta en {output}. Si existe best.pt, "
                     "podés evaluarlo con --evaluate-only."
                 )
-            else:
-                best = run_experiment(config, datasets[count], run_dir, args.device)
-            evaluate_best(config, best, test, test_info, args.device)
+            if not args.evaluate_only and not completed:
+                print(f"{name}: {epoch_size} recortes muestreados por época.", flush=True)
+                best = run_experiment(config, data, run_dir, args.device)
+            evaluate_checkpoint(config, best, data, "val", info, args.device)
 
 
 if __name__ == "__main__":

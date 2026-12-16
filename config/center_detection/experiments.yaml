@@ -4,7 +4,7 @@ common:
   epochs: 80
   patience: 20
   balance_towers: false
-  match_real_epoch_size: true
+  match_real_epoch_size: false
   workers: 2
   synthetic_fraction: 0.25
   val_match_radius: 20.0
@@ -13,6 +13,7 @@ common:
     Affine:
       scale: [0.97, 1.03]
       translate_percent: [-0.01, 0.01]
+      rotate: [-5, 5]
       keep_ratio: true
       fill: [114, 114, 114]
       p: 0.3
@@ -22,16 +23,11 @@ common:
       p: 0.3
 
 experiments:
-  - name: resnet18_baseline
-    synthetic_count: 0
-    synthetic_fraction: 0.0
+  - name: resnet18_sinteticas_200_p25
+    synthetic_count: 200
 
   - name: resnet18_sinteticas_300_p25
     synthetic_count: 300
-
-  - name: resnet18_sinteticas_300_p35
-    synthetic_count: 300
-    synthetic_fraction: 0.35
 
   - name: resnet18_sinteticas_400_p25
     synthetic_count: 400
@@ -42,28 +38,84 @@ experiments:
   - name: resnet18_sinteticas_700_p25
     synthetic_count: 700
 
-  - name: resnet18_sinteticas_700_p35
-    synthetic_count: 700
-    synthetic_fraction: 0.35
-
-  - name: resnet18_sinteticas_300_p25_layer3
-    synthetic_count: 300
-    backbone_mode: layer3
-
-  - name: resnet18_sinteticas_400_p25_layer3
-    synthetic_count: 400
-    backbone_mode: layer3
-
-  - name: resnet18_sinteticas_500_p35_layer3
+  - name: resnet18_sinteticas_500_p25_epoca300
     synthetic_count: 500
-    synthetic_fraction: 0.35
-    backbone_mode: layer3
+    epoch_reference_synthetic_count: 300
 
-  - name: resnet18_sinteticas_700_p25_layer3
+  - name: resnet18_sinteticas_700_p25_epoca300
     synthetic_count: 700
-    backbone_mode: layer3
+    epoch_reference_synthetic_count: 300
 
-  - name: resnet18_sinteticas_700_p35_layer3
+  - name: resnet18_sinteticas_1000_p25_epoca300
+    synthetic_count: 1000
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_200_p30
+    synthetic_count: 200
+    synthetic_fraction: 0.30
+
+  - name: resnet18_sinteticas_300_p30
+    synthetic_count: 300
+    synthetic_fraction: 0.30
+
+  - name: resnet18_sinteticas_400_p30
+    synthetic_count: 400
+    synthetic_fraction: 0.30
+
+  - name: resnet18_sinteticas_500_p30
+    synthetic_count: 500
+    synthetic_fraction: 0.30
+
+  - name: resnet18_sinteticas_700_p30
     synthetic_count: 700
-    synthetic_fraction: 0.35
-    backbone_mode: layer3
+    synthetic_fraction: 0.30
+
+  - name: resnet18_sinteticas_500_p30_epoca300
+    synthetic_count: 500
+    synthetic_fraction: 0.30
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_700_p30_epoca300
+    synthetic_count: 700
+    synthetic_fraction: 0.30
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_1000_p30_epoca300
+    synthetic_count: 1000
+    synthetic_fraction: 0.30
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_200_p20
+    synthetic_count: 200
+    synthetic_fraction: 0.20
+
+  - name: resnet18_sinteticas_300_p20
+    synthetic_count: 300
+    synthetic_fraction: 0.20
+
+  - name: resnet18_sinteticas_400_p20
+    synthetic_count: 400
+    synthetic_fraction: 0.20
+
+  - name: resnet18_sinteticas_500_p20
+    synthetic_count: 500
+    synthetic_fraction: 0.20
+
+  - name: resnet18_sinteticas_700_p20
+    synthetic_count: 700
+    synthetic_fraction: 0.20
+
+  - name: resnet18_sinteticas_500_p20_epoca300
+    synthetic_count: 500
+    synthetic_fraction: 0.20
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_700_p20_epoca300
+    synthetic_count: 700
+    synthetic_fraction: 0.20
+    epoch_reference_synthetic_count: 300
+
+  - name: resnet18_sinteticas_1000_p20_epoca300
+    synthetic_count: 1000
+    synthetic_fraction: 0.20
+    epoch_reference_synthetic_count: 300

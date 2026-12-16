@@ -137,12 +137,14 @@ def _frame(gray, support, edge, rng):
     return (x - cx) * dy - (y - cy) * dx, (x - cx) * dx + (y - cy) * dy
 
 
-def _shape(style, u, v, scale, rng):
+def _shape(style, u, v, scale, rng, aspect=None):
     """Contorno de nivel rugoso con islotes de pintura intacta y pérdida parcial."""
     coarse = _field(u.shape, max(2, scale * 0.42), rng)
     fine = _field(u.shape, 1.8, rng)
     length = scale * rng.uniform(0.68, 1.35)
     width = scale * rng.uniform(0.33, 0.69)
+    if aspect is not None:
+        width = np.clip(length / aspect, 1.8, scale * 0.85)
     if style == "cluster":
         field = np.full_like(u, -10.0)
         for i in range(rng.integers(4, 10)):
@@ -278,6 +280,7 @@ def proposal(
     version=4,
     bolt=None,
     dark=False,
+    profile=None,
 ):
     rng = np.random.default_rng(seed)
     gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype("f")
@@ -315,7 +318,18 @@ def proposal(
             RADIUS, RADIUS
         ]
         scale = rng.uniform(4.2, 6 if compact else np.clip(room * 0.82, 6, 16))
-        shape = _shape(style, *frame, scale, rng)
+        aspect = None
+        if profile and not compact:
+            paint_name = "white" if white else "red"
+            level = "high" if gray[RADIUS, RADIUS] >= 145 else "low"
+            info = profile.get(
+                f"{tower}_{paint_name}_{level}", profile[f"{tower}_{paint_name}_high"]
+            )
+            quantiles = [10, 25, 50, 75, 90]
+            length = np.interp(rng.uniform(10, 90), quantiles, info["length"])
+            aspect = np.interp(rng.uniform(10, 90), quantiles, info["aspect"])
+            scale = np.clip(length * 0.61, 3.7, max(5, min(16, room)))
+        shape = _shape(style, *frame, scale, rng, aspect)
     if not (shape > 0.5).any():
         return None
     # Rechazar el cruce de una silueta en vez de recortar una mancha por su borde.
@@ -394,7 +408,17 @@ def prepare_surface(photo, mask, row):
 
 
 def generate(
-    photo, mask, row, rng, *, version=4, surface=None, target_count=None, dark=False
+    photo,
+    mask,
+    row,
+    rng,
+    *,
+    version=4,
+    surface=None,
+    target_count=None,
+    dark=False,
+    layers=None,
+    profile=None,
 ):
     """Devuelve la variante RGB y sus marcas con centros en coordenadas originales."""
     if version not in (3, 4):
@@ -426,6 +450,8 @@ def generate(
         )
         white_probability = rng.uniform(0.12, 0.48)
         spacing = int(rng.integers(28, 49) if dark else rng.integers(38, 64))
+        if profile:
+            spacing = int(rng.integers(20, 36))
         styles = []
     result = photo.copy()
     marks = []
@@ -441,9 +467,9 @@ def generate(
             roi = np.s_[y - RADIUS : y + RADIUS, x - RADIUS : x + RADIUS]
         else:
             patch = None
-            if target_count is None:
+            if target_count is None or profile:
                 style = str(rng.choice(list(LABELS), p=WEIGHTS))
-                prefer_white = rng.random() < 0.21
+                prefer_white = rng.random() < (0.28 if profile else 0.21)
             else:
                 # Barajar sin repetir dentro de cada grupo de cinco formas.
                 if not styles:
@@ -454,6 +480,14 @@ def generate(
                     )
                 style = str(styles.pop(0))
                 prefer_white = rng.random() < white_probability
+            # Agrupar parte de los daños sobre un mismo perfil sin cruzar la máscara.
+            nearby = None
+            if profile and marks and rng.random() < 0.55 and len(pools[prefer_white]):
+                center = marks[int(rng.integers(len(marks)))]["centers"][0]
+                candidates_local = pools[prefer_white]
+                nearby = candidates_local[
+                    (np.abs(candidates_local - center) <= 56).all(axis=1)
+                ]
             for attempt in range(100):
                 white = prefer_white if attempt < 22 else False
                 if attempt == 30:
@@ -462,7 +496,12 @@ def generate(
                     white = not white
                 if not len(pools[white]):
                     break
-                x, y = map(int, pools[white][rng.integers(len(pools[white]))])
+                pool = (
+                    nearby
+                    if attempt < 14 and nearby is not None and len(nearby)
+                    else pools[white]
+                )
+                x, y = map(int, pool[rng.integers(len(pool))])
                 if not valid[y, x]:
                     continue
                 roi = np.s_[y - RADIUS : y + RADIUS, x - RADIUS : x + RADIUS]
@@ -477,6 +516,7 @@ def generate(
                     attempt >= 30,
                     version=version,
                     dark=dark,
+                    profile=profile,
                 )
                 if patch is None:
                     continue
@@ -485,6 +525,8 @@ def generate(
             continue
         pixels, centers, sigma = patch
         changed = np.any(pixels != photo[roi], axis=2)
+        if layers is not None:
+            layers.append((roi, pixels, changed))
         result[roi][changed] = pixels[changed]
         valid[roi][changed] = 0
         for center in centers:

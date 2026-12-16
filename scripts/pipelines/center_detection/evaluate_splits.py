@@ -1,4 +1,4 @@
-"""Evalúa un best.pt de center-voting en Train, Val y Test con el protocolo de Test.
+"""Evalúa un checkpoint de center-voting en Train y Val sobre fotos completas.
 
 Usa fotos completas por ventanas (como evaluate_best de run.py), los umbrales de
 validación de la configuración y varios radios de matching. Infiere una sola vez
@@ -29,12 +29,15 @@ from scripts.pipelines.center_detection.run import (  # noqa: E402
 from src.utils.config import load_config  # noqa: E402
 
 
-def groups(rows):
+def groups(rows, final_test=False):
     reviewed = [row for row in rows if row["status"] == "reviewed"]
+    if not final_test:
+        return {
+            "train": [row for row in reviewed if row["split"] == "train"],
+            "val": [row for row in reviewed if row["split"] == "val"],
+        }
     test = [row for row in rows if row["split"] == "test"]
     return {
-        "train": [row for row in reviewed if row["split"] == "train"],
-        "val": [row for row in reviewed if row["split"] == "val"],
         "test": test,
         "test_revisadas": [row for row in test if row["status"] == "reviewed"],
         "test_pendientes": [row for row in test if row["status"] != "reviewed"],
@@ -60,6 +63,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--experiment", default="resnet18_sinteticas_300_p25")
     parser.add_argument("--checkpoint", type=Path, help="Por defecto, el best.pt de la corrida.")
+    parser.add_argument(
+        "--final-test", action="store_true",
+        help="Evalúa Test con el checkpoint final reentrenado con Train + Val.",
+    )
     parser.add_argument("--run-dir", type=Path, default=RUN_DIR)
     parser.add_argument(
         "--radius",
@@ -70,6 +77,8 @@ def main():
     parser.add_argument("--limit", type=int, help="Solo las primeras N fotos por grupo (prueba rápida).")
     parser.add_argument("--device", default="cpu", help="cpu, cuda:0 o 0.")
     args = parser.parse_args()
+    if args.final_test and args.checkpoint is None:
+        parser.error("--final-test requiere --checkpoint con los pesos finales de Train + Val.")
 
     import torch
 
@@ -93,7 +102,7 @@ def main():
     confidence, merge = config["val_confidence"], config["val_merge_radius"]
     print(f"Checkpoint: {best}\nconfianza {confidence}, fusión {merge}px, radios {radii}", flush=True)
 
-    selected = groups(annotation_rows())
+    selected = groups(annotation_rows(), final_test=args.final_test)
     if args.limit:
         selected = {name: items[: args.limit] for name, items in selected.items()}
     ensure_originals([row for items in selected.values() for row in items])
