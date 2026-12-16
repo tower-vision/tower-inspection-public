@@ -70,7 +70,11 @@ def clean_cloud(
     std_ratio: float = 2.0,
 ) -> o3d.geometry.PointCloud:
     """
-    Submuestrea una nube por vóxel y elimina puntos atípicos estadísticos.
+    Elimina puntos atípicos estadísticos y después submuestrea por vóxel.
+
+    El filtro va primero para que use toda la densidad de la nube: el vóxel
+    promedia los puntos sueltos con sus vecinos y los vuelve más difíciles de
+    separar.
 
     Args:
         cloud (o3d.geometry.PointCloud): Nube de entrada que se conserva sin cambios.
@@ -82,9 +86,9 @@ def clean_cloud(
     Returns:
         o3d.geometry.PointCloud: Nube filtrada.
     """
+    cloud, _ = cloud.remove_statistical_outlier(nb_neighbors, std_ratio)
     if voxel_size > 0:
         cloud = cloud.voxel_down_sample(voxel_size)
-    cloud, _ = cloud.remove_statistical_outlier(nb_neighbors, std_ratio)
     return cloud
 
 

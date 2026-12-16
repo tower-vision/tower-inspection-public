@@ -70,3 +70,56 @@ def hits_trace(X, name="hits", color="#e8751a", size=5):
     X = np.atleast_2d(X)
     return go.Scatter3d(x=X[:, 0], y=X[:, 1], z=X[:, 2], mode="markers", name=name,
                         marker=dict(size=size, color=color, line=dict(width=1, color="black")))
+
+
+def multiview_figure(cloud, frame, damages, rays, crops, azimuth: float = 0.0):
+    """Figura de votación multivista: rayos de cada foto hasta su daño y recortes.
+
+    ``cloud`` son puntos de la nube en el marco de la torre; ``damages`` es un dict
+    etiqueta -> (punto 3D en el marco, confirmado); ``rays`` una lista de
+    (etiqueta del daño, centro de cámara en el marco, texto); ``crops`` una lista
+    de (imagen, título, confirmado) para los recortes, en orden.
+    """
+    import matplotlib.pyplot as plt
+
+    a = np.radians(azimuth)
+    rot = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    proj = lambda X: (np.atleast_2d(X) @ rot.T)[:, [0, 2]]  # noqa: E731
+    blue, gray = "#1d5fa8", "#6b7280"
+
+    fig = plt.figure(figsize=(14, 6.6))
+    grid = fig.add_gridspec(2, 4, width_ratios=[1.35, 0.05, 1, 1], wspace=0.08, hspace=0.18)
+    ax = fig.add_subplot(grid[:, 0])
+    p = proj(cloud)
+    ax.scatter(p[:, 0], p[:, 1], s=0.05, c="0.78", lw=0, rasterized=True)
+    for label, center, text in rays:
+        X, confirmed = damages[label]
+        (x0, y0), (x1, y1) = proj(center)[0], proj(X)[0]
+        style = dict(color=blue, lw=1.6) if confirmed else dict(color=gray, lw=1.3, ls="--")
+        ax.plot([x0, x1], [y0, y1], **style)
+        ax.plot(x0, y0, "^", ms=9, color=style["color"])
+        if text:
+            ax.annotate(text, (x0, y0), xytext=(0, 7), textcoords="offset points",
+                        ha="center", color=style["color"], fontsize=11)
+    for label, (X, confirmed) in damages.items():
+        x, y = proj(X)[0]
+        ax.plot(x, y, "o" if confirmed else "X", ms=11, mec="black",
+                mfc="#d97706" if confirmed else "#9ca3af")
+        ax.annotate(label, (x, y), xytext=(10, -4), textcoords="offset points",
+                    fontsize=15, weight="bold", color="#111827" if confirmed else "#374151")
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_title("(a) rayos de cada detección sobre la nube limpia", fontsize=12)
+    slots = [grid[0, 2], grid[0, 3], grid[1, 2], grid[1, 3]]
+    for slot, (image, title, confirmed) in zip(slots, crops):
+        cax = fig.add_subplot(slot)
+        cax.imshow(image)
+        h, w = np.asarray(image).shape[:2]
+        circle = plt.Circle((w / 2, h / 2), w * 0.11, fill=False, lw=2.2,
+                            color=blue if confirmed else gray, ls="-" if confirmed else "--")
+        cax.add_patch(circle)
+        cax.set_xticks([]); cax.set_yticks([])
+        for spine in cax.spines.values():
+            spine.set_color(blue if confirmed else gray); spine.set_linewidth(2)
+        cax.set_title(title, fontsize=11)
+    return fig

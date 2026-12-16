@@ -44,6 +44,8 @@ def _load_yolo_runs(weights_dir):
 
 
 _YOLO_COLORS = {
+    "YOLO11S": "#64748b",
+    "YOLO26S": "#b45309",
     "YOLO11M": "#9333ea",
     "YOLO11L": "#0f766e",
     "YOLO11X": "#4f6edb",

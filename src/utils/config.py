@@ -22,7 +22,10 @@ def load_config(config_path: Path) -> dict:
     return config
 
 
-REFERENCE_CHECKPOINT = "center_detection/entrenamientos_patru/resnet18_sinteticas_300/best.pt"
+# Modelo final: 200 sintéticas y p = 0,20, reentrenado con Train y Val (T05).
+REFERENCE_CHECKPOINT = "center_detection/train_val/resnet18_sinteticas_200_p20_t05_refit/last.pt"
+# Corrida elegida en la búsqueda, sin T05: la que se usa para medir en validación.
+SEARCH_CHECKPOINT = "center_detection/search/resnet18_sinteticas_200_p20/best.pt"
 
 
 def center_voting_checkpoint(root: Path, weights: Path | None = None) -> Path:

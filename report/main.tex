@@ -1,0 +1,909 @@
+\documentclass[conference,a4paper]{IEEEtran}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+% Computer Modern (Latin Modern), la fuente del TP2, en lugar de Times de IEEEtran.
+\usepackage{lmodern}
+\renewcommand{\rmdefault}{lmr}
+\renewcommand{\sfdefault}{lmss}
+\renewcommand{\ttdefault}{lmtt}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,calc}
+\usepackage{float}
+\usepackage{stfloats}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{url}
+\usepackage[hidelinks]{hyperref}    
+
+\renewcommand\IEEEkeywordsname{Palabras clave}
+
+\graphicspath{{figures/}}
+
+\title{%
+    \parbox[b]{\textwidth}{\centering\normalsize\scshape
+    Universidad de San Andrés \quad$\cdot$\quad Escuela de Ingeniería
+    \quad$\cdot$\quad I308 --- Visión Artificial\\[2pt]
+    \rule{\textwidth}{0.4pt}}\\[0.4em]
+    \LARGE Mapeo 3D de pérdida de pintura\\
+    en torres de telecomunicación}
+
+\author{
+    \IEEEauthorblockN{Agustín Patruno Carranza \quad$\cdot$\quad
+    Catalina Hirsch \quad$\cdot$\quad Mathias Kneipp}
+    \IEEEauthorblockA{apatruno@udesa.edu.ar, chirsch@udesa.edu.ar, mkneipp@udesa.edu.ar}
+}
+
+\begin{document}
+
+\maketitle
+\thispagestyle{plain}
+\pagestyle{plain}
+
+\begin{abstract}
+Revisar a mano cientos de fotos de dron en busca de pérdida de pintura es lento
+y no deja registro de dónde está cada daño en la torre. Este trabajo presenta un
+pipeline que va de la foto al daño ubicado en 3D. Un segmentador entrenado con
+máscaras de SAM~3 aísla la torre del fondo. Luego, un detector de centros por votación
+localiza cada daño en la foto. Por último, una reconstrucción por SfM y MVS de las
+mismas fotos permite llevar cada detección a la nube de la torre y confirmar los
+daños que se repiten entre vistas. Sobre la torre de test (T02), la segmentación alcanza un
+IoU medio de 0{,}71 con el modelo elegido y de hasta 0{,}83 con otros. El
+detector, elegido en validación y reentrenado con ella, logra un F1 de
+24{,}9\,\% (precisión 22{,}7\,\%, recall 27{,}6\,\%). La reconstrucción registra las 443 fotos con un
+error de reproyección de 1{,}15~px, y la votación multivista reduce 14\,254
+centros detectados a 798 daños confirmados por al menos dos fotos.
+\end{abstract}
+
+\begin{IEEEkeywords}
+inspección con drones, segmentación de instancias, detección de puntos,
+structure from motion, multi-view stereo, fusión multivista
+\end{IEEEkeywords}
+
+\section{Introducción}
+\label{sec:intro}
+
+La inspección manual de torres de telecomunicaciones es lenta, costosa y
+riesgosa. Un dron, en cambio, captura en minutos cientos de fotografías de la
+estructura, pero revisarlas en busca de defectos de pocos píxeles no escala, y el
+resultado de una revisión foto por foto no dice dónde está cada daño en la
+torre. Este trabajo automatiza la inspección de punta a punta en tres pasos:
+aislar la torre del fondo en cada foto, detectar cada punto de pérdida visible
+del recubrimiento, como una única clase (\texttt{coating\_loss}), y ubicar cada
+daño en un modelo 3D de la torre.
+
+Los defectos son muy pequeños frente a fotos de alta resolución, y gran parte de
+cada imagen es fondo. Por eso se combinan modelos existentes en un pipeline
+propio: SAM~3~\cite{sam3}, recortes SAHI~\cite{sahi},
+YOLO de segmentación~\cite{ultralytics}, Center Voting y
+COLMAP~\cite{colmap_sfm,colmap_mvs}. Las contribuciones son:
+\begin{itemize}
+    \item Un dataset de 608 fotos reales de cuatro torres con centros de
+    \texttt{coating\_loss}, zonas dudosas y particiones por torre, más un conjunto 
+    de variantes con daño sintético.
+    \item Máscaras de la estructura generadas con SAM~3 y depuradas a mano, que
+    guían los recortes, de modo que solo se procesan las ventanas con estructura.
+    \item Un detector que combina votos de varias celdas para localizar cada centro.
+    \item La reconstrucción 3D de una torre a partir de las mismas fotos y la
+    fusión de las detecciones sobre ella, que agrupa cada daño visto desde varias
+    fotos y confirma solo los que se repiten entre vistas.
+\end{itemize}
+
+\section{Datos y etiquetado}
+\label{sec:datos}
+
+\subsection{Captura y particiones}
+
+El dataset propio\footnote{\url{https://huggingface.co/datasets/tower-vision/tower-data}
+(acceso privado).} reúne fotos de dron de torres de telecomunicaciones, con un
+vuelo por torre. Cada vuelo combina tomas cercanas de la estructura, donde se ve el
+estado de la pintura (fotos de detección), con órbitas panorámicas a distintas
+alturas. Se usaron dos drones: el DJI Air 3S, con una cámara gran angular
+(24~mm equivalentes) y un teleobjetivo (70~mm), y el DJI Mini 5 Pro (24~mm),
+que se usó solo en T02. Casi todas las fotos son de 12~MP.
+
+La partición es por torre (Tabla~\ref{tab:splits}), para que el test mida la
+generalización a una torre nunca vista y vistas casi iguales de una misma torre
+no queden a ambos lados de la evaluación. Se volaron seis torres, de las que se
+excluyen dos: T03 es un monoposte, de estructura distinta al resto, y en T06 la
+pintura está desprendida en toda la torre, de modo que no hay daños localizados
+que detectar.
+Además del cambio de torre, las particiones difieren en la captura. Las torres
+de entrenamiento se fotografiaron con la gran angular, a 20--45~m y con la
+cámara inclinada unos 35$^\circ$ hacia abajo. En validación (T05) se usó el
+teleobjetivo desde 55--62~m, y en test (T02) las fotos son más cercanas
+(12--20~m), una cuarta parte con la cámara casi horizontal.
+
+\begin{table}[!h]
+    \centering
+    \caption{Fotos de detección por partición y estado de revisión}
+    \label{tab:splits}
+    \begin{tabular}{llrr}
+        \toprule
+        Partición & Torres & Revisadas & Pendientes \\
+        \midrule
+        Entrenamiento & T01, T04 & 234 & 185 \\
+        Validación & T05 & 22 & -- \\
+        Test & T02 & 53 & 114 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\subsection{Criterio de etiquetado}
+
+Cada foto de detección se anota con una sola clase, \texttt{coating\_loss}: un
+punto sobre cada interrupción localizada del recubrimiento, ya sea pérdida de
+pintura, descascarado o desgaste visible. En una franja larga se reparten varios
+puntos a lo largo del daño. Lo que puede confundirse con un daño, como una
+sombra, suciedad, el borde de una barra o una fijación, se marca como zona
+dudosa con un rectángulo. Las zonas dudosas no cuentan como positivas ni como
+negativas: sus celdas se excluyen de la pérdida, y una predicción sin pareja
+dentro de ellas no se cuenta como falso positivo. Una foto revisada sin centros
+es una vista negativa explícita. La Fig.~\ref{fig:etiquetado} muestra el
+criterio: los daños suelen ser franjas finas a lo largo de la barra, marcadas
+con varios puntos, mientras que las manchas tenues, los cambios de tono y las
+zonas junto a uniones y bulones quedan como dudosas. La frontera entre ambos
+casos es sutil, lo que anticipa la ambigüedad que enfrenta el detector. Las anotaciones se hicieron con un visor propio, que guarda los
+centros en píxeles de la foto original, y las fotos se repartieron en lotes
+entre los tres integrantes.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\columnwidth]{06_criterio_etiquetado.jpg}
+    \caption{Criterio de etiquetado en fotos revisadas de entrenamiento: centros
+    de \texttt{coating\_loss} (círculos celestes) y zonas dudosas (rectángulos
+    violetas).}
+    \label{fig:etiquetado}
+\end{figure}
+
+\subsection{Proceso de anotación y alcance}
+
+La anotación se hizo en rondas. Para acelerar la revisión, el visor muestra
+propuestas del modelo, puntos sugeridos y su mapa de confianza, y una persona
+confirma, mueve o borra cada una. Una foto cuenta como revisada solo después de
+esa revisión. No toda la anotación llegó a revisarse
+(Tabla~\ref{tab:splits}). El entrenamiento usa solo fotos revisadas: las 234 de entrenamiento y, en los
+modelos finales, también las 22 de validación.
+El test usa las 167 fotos de T02, pero solo 53 están revisadas a mano: las otras
+114 conservan las propuestas de IA, que representan el 78\,\% de los 9\,678
+centros de test. Por eso las métricas de test miden en parte el acuerdo con esas
+propuestas y pueden cambiar cuando se complete la revisión.
+
+\subsection{Máscaras de estructura y datos sintéticos}
+
+Las 623 fotos de detección de las cuatro torres tienen máscaras de la estructura
+generadas con SAM~3 a partir de un prompt de texto. Son 15 más que las del
+dataset de centros: seis recortes ampliados de otras fotos y nueve tomas que no
+se anotaron con centros. Esas máscaras recortan el
+fondo visible entre las barras, de modo que la torre queda partida en muchos
+fragmentos. Para que la torre quede como una superficie continua, los huecos se
+rellenan con un cierre morfológico proporcional al ancho de la torre, que solo
+agrega píxeles, y después cada máscara se revisa y se retoca a mano.
+
+Como los daños reales son escasos y varían poco, se generan 1000 variantes
+sintéticas a partir de las 234 fotos revisadas de entrenamiento, y cada
+experimento usa las primeras 200 a 1000. Sobre la máscara de la estructura se
+pintan de 1 a 20 daños por variante, de siete formas: escamas, pérdidas en
+aristas, abrasiones, raspones, picados agrupados y desgaste junto a bulones o
+uniones. El color y el contraste se miden alrededor de los daños reales de cada
+torre para que los nuevos se les parezcan. Cada variante hereda los
+centros y las zonas dudosas de su foto base y suma los de los daños nuevos. Las
+variantes solo se usan en entrenamiento.
+
+\section{Metodología}
+\label{sec:metodo}
+
+\subsection{Pipeline}
+
+La Fig.~\ref{fig:pipeline} resume el sistema, que tiene dos ramas. La de
+detección (izquierda) trabaja foto por foto. Un segmentador YOLO, entrenado con
+máscaras de SAM~3 depuradas a mano, separa la torre del fondo, y solo las
+ventanas de 1024~px que tocan la estructura pasan al detector. Center Voting
+predice en cada ventana los centros de \texttt{coating\_loss}, y sus votos se
+fusionan entre ventanas para obtener los centros en la foto original. La rama
+de reconstrucción (derecha) usa las fotos de T02 para estimar con SfM la pose de
+cada cámara y una nube dispersa, y con MVS una nube densa que se recorta y
+limpia hasta quedar solo la torre. Ambas ramas se unen en la fusión 2D--3D: cada
+centro se lleva a la nube con la pose de su foto, y los daños que se repiten
+entre vistas quedan confirmados. Las secciones siguientes describen cada etapa.
+
+\begin{figure}[!h]
+    \centering
+    \begin{tikzpicture}[
+        font=\footnotesize,
+        node distance=3.5mm and 8mm,
+        box/.style={draw, rounded corners=2pt, align=center,
+            minimum height=8mm, text width=38mm, inner sep=2pt},
+        rbox/.style={box, text width=30mm},
+        own/.style={box, fill=black!8, very thick},
+        aux/.style={rbox, dashed},
+        arr/.style={-{Stealth[length=2mm]}},
+        lab/.style={font=\scriptsize\itshape, inner sep=1pt},
+    ]
+        % Detección (columna izquierda)
+        \node[box] (foto) {Foto de dron (12--50~MP)};
+        \node[box, below=of foto] (seg) {Segmentación de la estructura\\ (YOLO-seg)};
+        \node[own, below=of seg] (win) {Ventanas que tocan\\ la estructura};
+        \node[box, below=of win] (det) {Detector de centros\\ (ResNet18 + votos)};
+        \node[box, below=of det] (nmm) {Fusión de votos\\ entre ventanas};
+        \node[box, below=of nmm] (out) {Centros de \texttt{coating\_loss}\\ en la foto original};
+        \draw[arr] (foto) -- (seg);
+        \draw[arr] (seg) -- (win);
+        \draw[arr] (win) -- (det);
+        \draw[arr] (det) -- (nmm);
+        \draw[arr] (nmm) -- (out);
+
+        % Anotación de las máscaras
+        \node[aux, right=of seg] (sam) {SAM~3 +\\ depuración manual};
+        \draw[arr, dashed] (sam) -- (seg);
+
+        % Reconstrucción (columna derecha)
+        \node[rbox, right=of win] (fotos) {Fotos de T02};
+        \node[rbox, below=of fotos] (sfm) {SfM (SIFT, PnP, BA)};
+        \node[rbox, below=of sfm] (mvs) {MVS (PatchMatch)};
+        \node[rbox, below=of mvs] (tower) {Nube de la torre\\ y poses};
+        \node[rbox, fill=black!8, very thick, below=of tower] (fus) {Fusión 2D--3D\\ y confirmación multivista};
+        \draw[arr] (fotos) -- (sfm);
+        \draw[arr] (sfm) -- (mvs);
+        \draw[arr] (mvs) -- (tower);
+        \draw[arr] (tower) -- (fus);
+        \draw[arr] (out) |- (fus);
+    \end{tikzpicture}
+    \caption{Pipeline propuesto: detección (izquierda) y reconstrucción 3D
+    (derecha), que se unen en la fusión 2D--3D.}
+    \label{fig:pipeline}
+\end{figure}
+
+\subsection{Segmentación de la estructura}
+
+SAM~3~\cite{sam3}, que segmenta a partir de un prompt de texto, se usa solo como
+anotador, y sus máscaras depuradas sirven para entrenar un segmentador liviano. Se usan
+YOLO11 y YOLO26~\cite{ultralytics}, de la familia YOLO~\cite{yolo}, en tamaños S, M, L y X. Ambos tienen un backbone
+convolucional, un cuello piramidal que fusiona tres escalas y una cabeza sin
+anclas que predice los coeficientes de cada máscara. La máscara se
+arma combinando esos coeficientes con un conjunto de prototipos que comparte
+toda la imagen, como en YOLACT~\cite{yolact}. YOLO26 elimina además el NMS.
+Se entrenan a 1056~px con AdamW, con parada temprana y aumentos leves de
+geometría, brillo y desenfoque en lugar del mosaico de YOLO.
+El modelo se elige por mAP50--95 en T05 y después se reajusta con
+entrenamiento y validación juntos durante tantas épocas como su mejor época en
+validación.
+
+\subsection{Detección de centros}
+\label{sec:deteccion}
+
+Center Voting opera sobre recortes nativos de 1024~px con paso de 768~px,
+generados con SAHI~\cite{sahi}. El solapamiento de 256~px es mucho mayor que un
+daño típico de 35~px, así que cada daño entra entero en al menos una ventana. En entrenamiento, las máscaras de estructura
+seleccionan las ventanas, se agregan ventanas para cubrir los centros que
+quedarían fuera, se conservan los recortes positivos y se muestrean negativos.
+Validación y test conservan la grilla completa, así que las métricas del
+detector no dependen del segmentador. En uso, la máscara predicha permite
+saltear las ventanas que solo tienen fondo.
+
+Al igual que CenterNet~\cite{centernet}, Center Voting localiza puntos: uno
+sobre cada daño visible o varios a lo largo de una franja. Una ResNet18~\cite{resnet} preentrenada en
+ImageNet~\cite{imagenet} extrae cuatro niveles (de 1/4 a 1/32 de resolución) que se suman, como
+en FPN~\cite{fpn}, en un mapa de celdas de 4~px. Los niveles profundos aportan
+contexto para separar un defecto de un cambio de pintura, y los superficiales aportan
+el detalle, ya que un defecto de 35~px abarca unas nueve celdas de lado. Dos cabezas predicen en
+cada celda $c$ una confianza $s_c$ y un desplazamiento $o_c$ hacia el centro más
+cercano.
+
+Las $3\times3$ celdas que rodean cada centro anotado (12~px, el núcleo de un
+daño típico de 35~px) son positivas, y las que caen en una zona dudosa no entran
+en la pérdida. La pérdida es
+$\mathcal{L}=\mathcal{L}_s+\lambda\mathcal{L}_o$: entropía cruzada
+focal~\cite{focal} ($\gamma=2$), promediada aparte en positivas y negativas para
+que el fondo no domine, más Smooth L1~\cite{fastrcnn} sobre los desplazamientos de las positivas
+($\lambda=1{,}5$). Para conservar las características de ImageNet con pocos
+datos, solo se ajustan el último bloque (tasa $3\cdot10^{-5}$) y las capas nuevas,
+la fusión de niveles y las cabezas ($3\cdot10^{-4}$), con AdamW~\cite{adamw} durante hasta 80 épocas y parada temprana sobre
+validación tras 20 sin mejora, con aumentos leves de escala, rotación, brillo
+y contraste. $\gamma=2$ es el valor que recomienda~\cite{focal}; $\lambda$ y
+las tasas se fijaron a mano en las primeras corridas, con una tasa diez veces
+menor en el backbone para no alejarlo de ImageNet, y no se ajustaron con una
+búsqueda sistemática. Lo que sí se buscó es la cantidad de variantes
+sintéticas (de 0 a 1000) y la fracción $p$ de cada época que son sintéticas
+(0{,}20 a 0{,}30). En algunas corridas la época se fija al tamaño que tiene con
+300 variantes, para que más variantes no impliquen más pasos de entrenamiento.
+De cada corrida se guarda la época de mayor F1 por recorte en T05, y se elige la
+corrida de mayor F1. Para medir la variación entre semillas, el modelo sin
+sintéticas y uno de 300 se entrenan tres veces. La corrida elegida se reentrena con entrenamiento y validación
+juntos durante las mismas épocas que su mejor época, ya que sin validación no
+hay parada temprana. En inferencia, cada celda con $s_c\geq\tau=0{,}75$ vota por el
+punto $4(c+o_c)$ (Fig.~\ref{fig:cv}), y los votos a menos de 17~px se fusionan
+alrededor del de mayor confianza. Esta fusión se hace sobre la foto completa,
+así que un daño visible en dos ventanas solapadas genera un solo punto.
+
+El umbral $\tau=0{,}75$ se fijó al comienzo y se mantuvo para comparar todas las
+variantes con el mismo criterio. Con el modelo elegido, un barrido en T05 da el mayor
+F1 por foto con 0{,}83 (23{,}8\,\% contra 21{,}1\,\% con 0{,}75), una diferencia
+chica para 22 fotos, por lo que se conserva 0{,}75. El radio de fusión de 17~px es la mitad de un daño típico:
+une los votos que caen sobre un mismo daño y separa los daños vecinos. Tiene un
+costo: en T01, el 40\,\% de los centros anotados tiene otro a menos de 17~px,
+así que la fusión puede unir daños reales muy próximos.
+
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{11_center_voting.jpg}
+    \caption{Center Voting sobre un recorte de 1024~px. De izquierda a derecha:
+    recorte, mapa de confianza $s_c$ (azul), votos de las celdas en un detalle
+    (cada flecha va de la celda a su voto $4(c+o_c)$) y centros que resultan de
+    fusionar los votos con $s_c\geq0{,}75$ a menos de 17~px (círculos).}
+    \label{fig:cv}
+\end{figure*}
+
+\subsection{Reconstrucción 3D}
+
+Para reconstruir T02 se usan las fotos de detección y las panorámicas: de
+las 552, 109 estaban repetidas, así que quedan 443. Se usa
+COLMAP~\cite{colmap_sfm}. Se extraen hasta 8192 puntos
+SIFT~\cite{sift} por foto. Como la estructura reticulada repite patrones,
+conviene un número alto de puntos para que haya suficientes correspondencias
+únicas.
+Se emparejan todos los pares de fotos y se conservan los que cumplen la
+geometría epipolar, estimada con RANSAC~\cite{ransac}. El mapeo incremental
+agrega las fotos una a una: estima su pose por PnP (con el solver mínimo
+P3P~\cite{p3p} dentro de RANSAC), triangula puntos nuevos y refina todo con
+\emph{bundle adjustment}~\cite{ba}. Con las poses fijas, PatchMatch
+Stereo~\cite{colmap_mvs} estima para cada píxel una profundidad y una normal:
+parte de hipótesis aleatorias, las propaga a los píxeles vecinos y conserva la
+que da la mayor correlación (NCC) entre el parche de la foto y su reproyección
+en las fotos vecinas. Luego, la fusión retroproyecta esos mapas de profundidad y
+conserva solo los puntos en los que coinciden varias vistas, lo que da una nube
+densa. Por último, la nube se recorta a un prisma alrededor de la torre, se
+descartan los puntos atípicos (a más de dos desvíos de la distancia media a sus
+20 vecinos, los valores habituales de Open3D~\cite{open3d}) y se submuestrea con
+vóxeles de 0{,}005 unidades, que dejan la nube por debajo del millón de puntos sin
+borrar las barras finas. El filtro va antes del vóxel para usar toda la
+densidad de la nube: el vóxel promedia los puntos sueltos con sus vecinos y los
+vuelve más difíciles de separar.
+
+\subsection{Fusión 2D--3D}
+\label{sec:fusion}
+
+Cada centro detectado se lleva a la torre con la pose de su foto. Se usa la nube
+densa recortada y limpia, que solo tiene puntos medidos. La nube se proyecta en la foto y se toman sus puntos a menos de
+$r$ píxeles del centro, con $r = 15\,f/f_0$ (15~px en la gran angular, menos de
+medio daño típico) ($f$ la distancia focal en píxeles que SfM
+estima para la cámara de la foto y $f_0$ la de la gran angular), para cubrir la misma superficie real en todas las cámaras.
+Entre esos puntos se elige el grupo más cercano a la cámara con al menos cinco
+dentro de una banda de profundidad del 3\,\%, lo que descarta puntos sueltos y
+las barras del fondo que se ven entre las del frente. Estos dos valores se
+fijaron a mano, mirando las proyecciones sobre algunas fotos. El punto 3D es el que está
+sobre el rayo del píxel, a la profundidad mediana del grupo. Si no hay grupo, la detección no
+cae sobre la torre y se descarta, de modo que la nube actúa también como filtro
+de fondo.
+
+Un mismo daño, visto desde varias fotos, produce varios puntos 3D cercanos. Se
+agrupan por enlace simple: dos puntos quedan en el mismo grupo si hay una cadena
+de puntos entre ellos con saltos menores a 0{,}02 unidades del modelo (cuatro
+veces el vóxel de la nube). Cada grupo es un daño. Para cada daño se cuenta en cuántas fotos se
+detectó y en cuántas debería verse, es decir, en cuántas cae dentro del encuadre sin
+que la nube lo tape (según un z-buffer: se proyecta la nube en la foto y se guarda en cada píxel
+la profundidad del punto más cercano; el daño es visible si no queda detrás de
+esa profundidad). La hipótesis es que un daño real se detecta en el mismo
+lugar desde varias vistas y un falso positivo no, por lo que un daño se
+confirma si lo detectan al menos dos fotos. Esta votación multivista es uno de los aportes propios del
+trabajo.
+
+\section{Resultados}
+\label{sec:resultados}
+
+\subsection{Protocolo y métricas}
+
+La segmentación se valida en T05 con precisión, recall y mAP de máscaras, y
+se evalúa en T02 con el mAP de máscaras y el IoU de píxeles entre la unión de
+las máscaras predichas y la máscara de referencia.
+Center Voting elige la época y la variante en T05 y reserva T02 para la evaluación final.
+Un centro predicho
+es acierto si queda a menos de 20~px de un centro anotado, algo más que medio
+daño típico, para tolerar la ambigüedad de dónde marca el centro cada anotador
+(el mAP@5:10 mide además radios más exigentes), con emparejamiento uno
+a uno por asignación húngara~\cite{hungarian}. Los puntos predichos sin pareja son falsos
+positivos y los centros anotados sin pareja, defectos no detectados. A partir de
+esto se reportan precisión, recall y F1. Los puntos sin pareja dentro de una zona
+dudosa no se cuentan. La evaluación final usa la última versión de las
+etiquetas de las 167 fotos de T02. Como se explica en la Sec.~\ref{sec:datos}, la
+mayoría de esos centros son propuestas de IA todavía sin revisar.
+
+El F1 depende del umbral de confianza elegido. Por eso se reporta además una
+precisión media análoga al mAP50--95 de COCO~\cite{coco}. En COCO, la AP es el área bajo la
+curva precisión--recall que se obtiene al recorrer las detecciones de mayor a
+menor confianza, y el mAP50--95 la promedia sobre umbrales de IoU entre 0{,}50 y
+0{,}95. Como acá las predicciones son puntos y no cajas, el umbral de IoU se
+reemplaza por un radio de emparejamiento. El mAP@5:10 promedia la AP con radios
+de 5 a 10~px, de a 1~px, con precisión interpolada en 101 niveles de recall. Un
+radio chico exige que el centro caiga justo sobre el daño, del mismo modo que una
+IoU alta exige una caja ajustada. Las curvas parten de las detecciones con
+confianza de al menos 0{,}65, el umbral más bajo con que se corrió la inferencia
+sobre T02, así que la AP resulta una cota inferior. Para la
+reconstrucción se reportan las fotos registradas, los puntos 3D, el error de
+reproyección medio y la cantidad media de vistas por punto. Para la fusión se
+reportan los centros llevados a 3D, los daños agrupados y los confirmados, y se
+comparan con los daños que resultan de fusionar de la misma forma los centros
+anotados, que en T02 son en su mayoría propuestas de IA sin revisar
+(Sec.~\ref{sec:datos}).
+
+\subsection{Segmentación de la estructura}
+
+La Tabla~\ref{tab:seg} resume los seis modelos entrenados con las máscaras
+rellenas. YOLO26 supera a YOLO11 en los tres tamaños, con un mAP50--95 en validación
+de 0{,}51 a 0{,}53, contra 0{,}28 a 0{,}35 de YOLO11. El criterio de selección es
+el mAP50--95, la métrica principal de COCO, que promedia umbrales de IoU de 0{,}50
+a 0{,}95 y por eso premia máscaras que siguen bien el contorno de la torre. Se
+elige YOLO26M, el de mAP50--95 más alto (0{,}531, con mAP50 de 0{,}868 y F1 de
+0{,}86 con umbral 0{,}10). YOLO26L queda muy cerca y tolera mejor un umbral de confianza más alto:
+con 0{,}15 alcanza un F1 de 0{,}94 en validación. En test se usa un umbral
+común de 0{,}1, el que da el mayor F1 en validación a YOLO26M y a YOLO11M. Con él,
+YOLO26L y YOLO11M alcanzan un IoU medio de 0{,}83, y YOLO26L deja sin
+predicción solo el 3\,\% de las fotos. YOLO11X no converge y no predice nada en el
+71\,\% de las fotos de test. Con 22 imágenes de validación, las diferencias
+pequeñas entre modelos deben tomarse con cautela. Reajustado con
+entrenamiento y validación (453 fotos), YOLO26M alcanza en test un mAP50--95
+de 0{,}648 tras una época (mAP50 de 0{,}878, precisión de 0{,}92 y recall de
+0{,}77) y de 0{,}713 tras cinco, contra 0{,}594 de YOLO11M
+sin reajustar. La cantidad de épocas que se usa es una, la mejor de YOLO26M en
+validación: cinco dan más en test, pero ese valor no se fijó de antemano. Los tamaños S,
+que no figuran en la tabla, tampoco superan a YOLO26M: YOLO11S llega a un
+mAP50--95 de 0{,}525 en validación y YOLO26S a 0{,}479.
+
+\begin{table}[!t]
+    \centering
+    \caption{Segmentación de la estructura: mAP en validación (T05) e IoU
+    medio en test (T02) con umbral 0{,}1}
+    \label{tab:seg}
+    \begin{tabular}{lcccc}
+        \toprule
+        Modelo & mAP50 & mAP50--95 & F1 (umbral) & IoU test \\
+        \midrule
+        YOLO26M & 0{,}868 & \textbf{0{,}531} & 0{,}86 (0{,}10) & 0{,}707 \\
+        YOLO26L & \textbf{0{,}875} & 0{,}514 & \textbf{0{,}94} (0{,}15) & 0{,}827 \\
+        YOLO26X & 0{,}718 & 0{,}506 & 0{,}73 (0{,}01) & 0{,}621 \\
+        YOLO11M & 0{,}600 & 0{,}351 & 0{,}60 (0{,}10) & \textbf{0{,}832} \\
+        YOLO11L & 0{,}612 & 0{,}336 & 0{,}63 (0{,}45) & 0{,}636 \\
+        YOLO11X & 0{,}439 & 0{,}276 & 0{,}60 (0{,}02) & 0{,}242 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+La Fig.~\ref{fig:seg} muestra predicciones de YOLO26M en validación con umbral
+0{,}10. Con las máscaras rellenas, el modelo predice la torre como una sola
+superficie: en vistas lejanas sigue su silueta aunque el entorno esté cargado
+(a, d), e incluye las antenas y los equipos adosados, que la referencia también
+incluye (b). El error más frecuente es el de (c). En los primeros planos y en las
+vistas cenitales ninguna predicción supera el umbral y la foto queda sin
+máscara, algo que ocurre en 11 de las 22 fotos de validación. Para la selección
+de ventanas este error no hace perder detecciones, porque cuando no hay máscara
+el recorte conserva la grilla completa, pero sí quita el ahorro de cómputo en
+esas fotos.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\columnwidth]{05_segmentacion_ejemplos.jpg}
+    \caption{Predicciones de YOLO26M sobre validación (T05) con umbral 0{,}10, con
+    su confianza. (a)~Vista lejana. (b)~Equipos adosados. (c)~Primer plano, sin
+    máscara. (d)~Vista lejana con entorno industrial.}
+    \label{fig:seg}
+\end{figure}
+
+\subsection{Detección de centros}
+
+La Tabla~\ref{tab:cv} resume la búsqueda descrita en la
+Sec.~\ref{sec:deteccion}. En validación, las
+diferencias son de uno o dos puntos y la mitad de las variantes no supera a la
+baseline, por lo que, con 22 fotos de una sola torre, el criterio es ruidoso.
+Se elige la variante de
+mayor F1, con 200 sintéticas y $p=0{,}20$. En test, en cambio, las 20 variantes
+con sintéticas superan a la baseline (F1 de 18{,}7 a 24{,}0\,\% contra
+16{,}5\,\%), sobre todo porque el recall pasa del 13\,\% a entre 25 y 39\,\%.
+
+\begin{table}[!h]
+    \centering
+    \caption{Búsqueda de Center Voting (ResNet18), con confianza 0{,}75 y radio
+    de 20~px. En validación (T05), F1 (\%) y falsos positivos por recorte en la
+    mejor época; en test (T02), precisión, recall y F1 (\%) por foto. $p$ es la
+    fracción sintética de cada época; $\dagger$, épocas del tamaño de las de 300
+    variantes. La última fila es el modelo final, reentrenado con T05, que por eso no tiene métricas de validación (--)}
+    \label{tab:cv}
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{lcccccc}
+        \toprule
+        & & \multicolumn{2}{c}{Validación} & \multicolumn{3}{c}{Test} \\
+        \cmidrule(lr){3-4}\cmidrule(lr){5-7}
+        Sint. & $p$ & F1 & FP/rec. & P & R & F1 \\
+        \midrule
+        0 & -- & 20{,}9 & 0{,}67 & 22{,}9 & 12{,}9 & 16{,}5 \\
+        200 & 0{,}20 & \textbf{23{,}8} & 0{,}55 & 20{,}7 & 25{,}0 & 22{,}6 \\
+        200 & 0{,}25 & 22{,}4 & 0{,}62 & 17{,}6 & 25{,}0 & 20{,}7 \\
+        200 & 0{,}30 & 20{,}4 & 0{,}90 & 21{,}4 & 25{,}1 & 23{,}1 \\
+        300 & 0{,}20 & 20{,}7 & 1{,}02 & 17{,}5 & 32{,}9 & 22{,}8 \\
+        300 & 0{,}25 & 20{,}7 & 0{,}88 & 20{,}8 & 27{,}8 & 23{,}8 \\
+        300 & 0{,}30 & 20{,}0 & 1{,}48 & 18{,}1 & 33{,}5 & 23{,}5 \\
+        400 & 0{,}20 & 21{,}0 & 1{,}05 & 17{,}4 & 30{,}6 & 22{,}2 \\
+        400 & 0{,}25 & 22{,}9 & 0{,}90 & 18{,}5 & 28{,}8 & 22{,}5 \\
+        400 & 0{,}30 & 19{,}9 & 1{,}15 & 13{,}8 & 29{,}3 & 18{,}7 \\
+        500 & 0{,}25 & 20{,}9 & 0{,}89 & 20{,}5 & 27{,}7 & 23{,}6 \\
+        500 & 0{,}30 & 20{,}7 & 0{,}90 & 18{,}6 & 26{,}7 & 21{,}9 \\
+        500$^\dagger$ & 0{,}25 & 21{,}7 & 0{,}67 & 20{,}8 & 26{,}5 & 23{,}3 \\
+        500$^\dagger$ & 0{,}30 & 21{,}0 & 0{,}92 & 14{,}7 & 32{,}8 & 20{,}3 \\
+        700 & 0{,}25 & 18{,}3 & 1{,}88 & 14{,}8 & 38{,}6 & 21{,}4 \\
+        700 & 0{,}30 & 19{,}2 & 0{,}72 & 15{,}8 & 25{,}2 & 19{,}4 \\
+        700$^\dagger$ & 0{,}25 & 22{,}5 & 1{,}04 & 15{,}7 & 29{,}2 & 20{,}5 \\
+        700$^\dagger$ & 0{,}30 & 18{,}8 & 1{,}00 & 16{,}3 & 32{,}9 & 21{,}8 \\
+        1000$^\dagger$ & 0{,}20 & 22{,}7 & 0{,}73 & 20{,}6 & 25{,}9 & 22{,}9 \\
+        1000$^\dagger$ & 0{,}25 & 21{,}6 & 0{,}85 & 20{,}9 & 28{,}2 & \textbf{24{,}0} \\
+        1000$^\dagger$ & 0{,}30 & 20{,}1 & 1{,}02 & 15{,}6 & 30{,}2 & 20{,}6 \\
+        \midrule
+        200 + T05 & 0{,}20 & -- & -- & 22{,}7 & 27{,}6 & \textbf{24{,}9} \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+Con tres semillas, el F1 en test pasa de $16{,}6\pm1{,}3$\,\% sin sintéticas
+a $21{,}9\pm1{,}6$\,\% con 300, una diferencia mayor que la variación entre
+semillas.
+
+Sobre las 167 fotos de T02, el modelo elegido logra una precisión de
+20{,}7\,\%, un recall de 25{,}0\,\% y un F1 de 22{,}6\,\%, con unos 56
+falsos positivos por foto. Es decir, encuentra uno de cada cuatro daños
+anotados, y cerca de cuatro de cada cinco puntos que marca no tienen pareja. El
+mejor de la búsqueda en test llega a 24{,}0\,\% (1000$^\dagger$, $p=0{,}25$),
+así que elegir en validación cuesta poco más de un punto. Reentrenado con
+entrenamiento y validación durante sus 28 épocas, el modelo final sube a una
+precisión de 22{,}7\,\%, un recall de 27{,}6\,\% y un F1 de 24{,}9\,\%,
+con unos 55 falsos positivos por foto. Cada acierto queda a una mediana de
+2{,}9~px de su centro anotado (12{,}4~px en el percentil 90), muy por debajo del
+radio de 20~px: cuando encuentra un daño lo ubica bien, y el error está en qué
+marca y no en dónde. El modelo final supera a todas las corridas de la
+búsqueda: sumar las 22 fotos de T05, de otra torre y otra cámara, aporta más que
+cualquier variante de sintéticas.
+
+El mAP@5:10 del modelo final es 0{,}10, con un recall máximo del 34\,\%
+a 20~px. La AP crece con el radio, de 0{,}08 a 5~px a 0{,}11 a
+10~px y 0{,}14 a 20~px, porque muchos centros predichos caen sobre el daño pero
+no en el punto exacto que marcó el anotador. Por cámara, el mAP@5:10 es 0{,}12 en
+las fotos gran angular y 0{,}07 en las de zoom y teleobjetivo. En una vista
+cercana el daño ocupa más píxeles y su centro es más ambiguo, de modo que el
+mismo radio en píxeles es mucho más exigente.
+
+La Fig.~\ref{fig:cv} sugiere de dónde salen los falsos positivos, ya que el mapa de
+confianza también se enciende sobre bordes de barras y fijaciones, y cada pico
+que supera el umbral se convierte en un centro. Estas cifras se miden foto por
+foto, y la fusión multivista (Sec.~\ref{sec:fusion}) está pensada precisamente
+para descartar las detecciones que no se repiten.
+
+\subsection{Reconstrucción 3D}
+
+SfM registra las 443 fotos de T02 con cuatro
+modelos de cámara, uno por cada combinación de cámara y resolución de los dos
+drones
+(Tabla~\ref{tab:sfm}). Que todas las fotos se registren y que el error de
+reproyección quede cerca de un píxel indica que las poses son consistentes entre
+sí. Cada punto se observa en 8 fotos en promedio, de modo que su posición se
+triangula desde varios ángulos y no depende de un solo par de vistas.
+
+\begin{table}[H]
+    \centering
+    \caption{Reconstrucción 3D de T02}
+    \label{tab:sfm}
+    \begin{tabular}{lr}
+        \toprule
+        Fotos registradas & 443 / 443 \\
+        Puntos 3D (SfM) & 261\,981 \\
+        Error de reproyección medio & 1{,}15~px \\
+        Vistas por punto (media) & 8{,}1 \\
+        Puntos de la nube densa (MVS) & 11\,837\,492 \\
+        Puntos de la nube limpia & 946\,972 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\columnwidth]{07_sfm_camaras.jpg}
+    \caption{SfM de T02: nube dispersa y posición de las 443 fotos (rojo), en
+    vista lateral y superior. Unidades arbitrarias.}
+    \label{fig:sfm}
+\end{figure}
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=0.7\columnwidth]{08_mvs_nube_densa.jpg}
+    \caption{Nube densa de T02 obtenida con MVS, antes de recortar el entorno.}
+    \label{fig:mvs}
+\end{figure}
+
+\begin{figure}[!b]
+    \centering
+    \includegraphics[width=\columnwidth]{10_validacion_proyeccion.jpg}
+    \caption{Puntos de la nube limpia (amarillo) proyectados sobre dos fotos
+    originales de T02 con las poses estimadas.}
+    \label{fig:validacion}
+\end{figure}
+
+\begin{figure*}[!t]
+    \centering
+    \includegraphics[width=\textwidth]{12_fusion_multivista.jpg}
+    \caption{Votación multivista sobre la nube limpia de T02. (a)~Cada detección
+    traza un rayo desde su cámara hasta la nube. Los rayos de las tres fotos que
+    detectan A (b), una pérdida de pintura chica en un montante, llegan al mismo
+    punto de la torre y el daño se confirma. B~(c), un bulón, lo detecta una
+    sola foto aunque el punto es visible en siete, y se descarta.}
+    \label{fig:fusion}
+\end{figure*}
+
+La Fig.~\ref{fig:sfm} permite comprobar que esas poses tienen sentido físico. En
+la vista lateral se distinguen cinco órbitas del dron a distintas alturas, una
+pasada vertical junto a la torre y las tomas cenitales por encima. En la vista
+superior, las órbitas forman anillos centrados en la torre. La estructura se
+fotografió desde todos los lados y en toda su altura, así que la cobertura es
+completa. Las unidades son arbitrarias, porque SfM no recupera la escala
+métrica.
+
+Con esas poses fijas, MVS densifica la reconstrucción
+(Fig.~\ref{fig:mvs}): pasa de 0{,}26 a 11{,}8 millones de puntos. La nube densa
+recupera la torre con su pintura y también el entorno, como el terreno, los
+contenedores y un árbol cercano. La estructura reticulada se reconoce en toda su
+altura, aunque las barras quedan más gruesas y difusas que en las fotos, porque
+cada punto mezcla profundidades de varias vistas. Tras recortar el entorno
+quedan 0{,}95 millones de puntos.
+
+Por último, la Fig.~\ref{fig:validacion} proyecta la nube limpia sobre fotos
+originales con las poses de SfM: los puntos caen sobre las barras y no sobre el
+fondo. Como la nube sale de esas mismas poses, esto muestra consistencia y no
+exactitud, pero es la correspondencia que usa la fusión
+(Sec.~\ref{sec:fusion}).
+
+El mismo control muestra una excepción. Quince fotos de un mismo tramo del vuelo
+(entre DJI\_0037 y DJI\_0059) quedaron registradas con una pose incorrecta: la
+nube proyectada no cae dentro del encuadre y casi ninguna de sus detecciones
+encuentra la torre. El error de reproyección medio no alcanza para detectar este
+problema.
+
+\subsection{Fusión 2D--3D}
+
+Sobre las 167 fotos de T02 con pose, el detector marca 14\,254 centros, de los
+cuales 10\,087 caen sobre la nube de la torre. Agrupados, forman 2\,475 daños 3D,
+de los cuales 798 son detectados por al menos dos fotos y quedan confirmados
+(Tabla~\ref{tab:fusion}). La
+Fig.~\ref{fig:fusion} ilustra el criterio: el daño A lo detectan tres fotos
+cuyos rayos se cruzan en el mismo punto de la torre y se confirma, mientras que el B
+lo detecta una sola y se descarta. La Fig.~\ref{fig:mapa} muestra el mapa de daños
+sobre el tramo inferior de la torre desde tres lados. El 72\,\% de los daños
+confirmados está en el 40\,\% inferior de la torre, la misma proporción que
+la nube.
+
+\begin{figure}[!t]
+    \centering
+    \includegraphics[width=\columnwidth]{13_mapa_danos.jpg}
+    \caption{Mapa de daños 3D en el tramo inferior de T02, donde se concentran,
+    sobre la nube limpia (gris): de frente (a), de costado (b) y en diagonal
+    (c). En azul, los daños confirmados por al menos dos fotos; en naranja, los
+    que detecta una sola.}
+    \label{fig:mapa}
+\end{figure}
+
+Para medir el efecto del filtro, se repite la fusión con los centros anotados
+(8\,545 en 145 fotos, de las que solo 53 están revisadas a mano) y se emparejan uno a uno los daños 3D a menos de 0{,}02 unidades, en las
+fotos que tienen anotaciones. Sin filtrar, el 28\,\% de los daños detectados
+coincide con uno anotado y se recupera el 39\,\% de los anotados. Exigir dos
+fotos sube la precisión al 44\,\% pero baja el recall al 19\,\%, y el F1 cae
+de 32{,}5 a 26{,}4\,\%.
+
+\begin{table}[H]
+    \centering
+    \caption{Fusión 2D--3D en T02 y comparación con los daños anotados llevados a
+    3D (etiquetas de T02, en su mayoría propuestas de IA)}
+    \label{tab:fusion}
+    \begin{tabular}{lr}
+        \toprule
+        Centros detectados (2D) & 14\,254 \\
+        Centros sobre la nube & 10\,087 \\
+        Daños 3D (grupos) & 2\,475 \\
+        Daños confirmados ($\geq2$ fotos) & 798 \\
+        \midrule
+        Todos los daños: P / R / F1 & 27{,}9 / 39{,}0 / 32{,}5\,\% \\
+        Confirmados: P / R / F1 & 43{,}6 / 18{,}9 / 26{,}4\,\% \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\section{Discusión}
+\label{sec:discusion}
+
+En segmentación, la elección por mAP50--95 sobre 22 fotos de una sola torre es
+ruidosa; con un umbral fijo, YOLO26L sería una alternativa razonable.
+
+El cuello de botella del sistema es la detección. Con las métricas de test, el detector no es utilizable por sí solo foto por
+foto. Hay tres causas
+principales. En primer lugar, la tarea es ambigua: un punto de óxido, una sombra, un
+bulón o un borde de barra se parecen a la escala de un recorte, y la propia
+anotación necesitó zonas dudosas para no forzar decisiones. En segundo lugar, hay pocos
+datos reales y de pocas torres, por lo que el modelo aprende rasgos de las
+torres de entrenamiento: en una muestra de 15 fotos, el modelo recupera el
+97\,\% de los centros de entrenamiento y solo el 28\,\% de los de validación. En
+tercer lugar, un criterio de acierto por distancia es exigente para daños
+alargados, donde un centro corrido sobre la misma franja cuenta como un falso
+positivo y un falso negativo a la vez. El aumento de la AP con el radio y la
+diferencia entre cámaras muestran este efecto. Los datos sintéticos ayudan de forma
+clara en test, con una mejora mayor que la variación entre semillas, pero la
+cantidad de variantes casi no importa y en validación la mejora se pierde en el
+ruido. Esto sugiere que el generador cubre una variedad limitada de daños. En
+cambio, sumar solo 22 fotos reales de otra torre mejora el F1 en más de dos
+puntos, lo que refuerza que el límite está en la variedad de datos reales.
+
+La reconstrucción es el componente más sólido del sistema. Registra todas las
+fotos con un error de reproyección cercano al píxel, y salvo en un tramo de
+quince fotos su proyección cae sobre la estructura. Eso habilita la fusión
+multivista, que agrega información
+que ningún detector 2D tiene: si un daño es real, debería verse desde varias
+fotos en el mismo lugar de la torre. El filtro sube la precisión de 28 a 44\,\%, pero el F1
+baja, porque muchos falsos positivos también se
+repiten entre vistas, como los bordes de barras y algunas fijaciones, y muchos
+daños reales los detecta una sola foto. Además, esa
+referencia 3D sale de las etiquetas 2D de T02, en su mayoría propuestas de IA
+sin revisar, y no de una inspección en campo.
+Exigir dos fotos también favorece
+las zonas más fotografiadas: los daños confirmados se concentran en la parte
+baja en la misma proporción que la nube, así que esa concentración refleja
+sobre todo la cobertura del vuelo y no el deterioro. Por último, SfM no recupera la escala métrica, así que la
+posición de cada daño se conoce en unidades del modelo.
+
+\section{Conclusión y trabajo futuro}
+\label{sec:conclusion}
+
+El trabajo muestra que llevar una inspección de la foto al modelo 3D es viable
+con fotos de un vuelo común, y que el límite no está donde se esperaba. La parte
+geométrica, que no aprende nada, resultó la más confiable: SfM y MVS registran
+todas las fotos y dan una nube sobre la que cada detección se puede ubicar. La
+parte aprendida es la débil. Un daño de pintura se parece demasiado a una sombra,
+un bulón o un borde de barra como para que un detector entrenado con dos torres
+lo separe bien, y localizar el centro no es el problema: cuando acierta, lo
+ubica a pocos píxeles. Por eso la fusión multivista no es un filtro gratuito.
+Los errores del detector no son aleatorios: un bulón o un borde lo confunden
+desde cualquier ángulo y sobreviven al filtro, mientras que muchos daños reales
+se ven bien en una sola foto. Y como la confirmación depende de cuántas veces se
+fotografió cada zona, el mapa refleja tanto el vuelo como el estado de la torre.
+
+La lección más clara vino de los datos. Ninguna variante de daño sintético
+movió el resultado tanto como sumar 22 fotos reales de otra torre, y la
+diferencia entre recuperar casi todo en entrenamiento y poco en validación indica
+que el modelo aprende las torres más que el daño. Además, elegir modelos con 22
+fotos de una sola torre resultó ruidoso tanto en segmentación como en detección,
+y con un test etiquetado en su mayoría por propuestas de IA las métricas no
+alcanzan para saber cuán bueno es el sistema. Conseguir y revisar datos de más
+torres rinde más que ajustar la arquitectura. Hoy el sistema sirve para
+priorizar dónde mirar, con cientos de ubicaciones en lugar de miles de marcas,
+y no para reemplazar la revisión de una persona.
+
+\textit{Trabajo futuro:}
+Para el detector, lo más prometedor es sumar torres reales y completar la
+revisión de T02. También se puede usar la nube como información extra,
+descartando los centros que caen entre barras y combinando la confianza con el
+soporte multivista, y generar sintéticos orientados sobre las barras, con
+recortes de daños reales insertados con \emph{Poisson
+blending}~\cite{poisson_blending}. Para la geometría, conviene registrar de
+nuevo o excluir las quince fotos con pose incorrecta, con un control automático
+de proyección, y llevar el modelo a metros con el GPS de cada foto y una
+similitud estimada con Umeyama~\cite{umeyama}, para ubicar cada daño por altura
+y cara de la torre. Los daños también se podrían confirmar triangulándolos
+con los tracks SIFT, sin la nube densa, y la nube proyectada en cada foto daría
+una máscara con las barras finas que el segmentador pierde de lejos. Con esa escala, el sistema podría entregar un reporte por
+torre con cada daño confirmado y sus mejores vistas, y comparar inspecciones
+sucesivas para detectar los daños nuevos.
+
+\begin{thebibliography}{99}
+
+\bibitem{ultralytics}
+G.~Jocher, J.~Qiu y A.~Chaurasia, ``Ultralytics YOLO,'' 2023. [En línea].
+Disponible: \url{https://github.com/ultralytics/ultralytics}
+
+\bibitem{sam3}
+N.~Carion \emph{et~al.}, ``SAM 3: Segment Anything with Concepts,''
+arXiv:2511.16719, 2025.
+
+\bibitem{yolo}
+J.~Redmon, S.~Divvala, R.~Girshick y A.~Farhadi, ``You only look once: Unified,
+real-time object detection,'' en \emph{Proc. IEEE Conf. Computer Vision and
+Pattern Recognition (CVPR)}, 2016.
+
+\bibitem{sift}
+D.~G. Lowe, ``Distinctive image features from scale-invariant keypoints,''
+\emph{Int. J. Computer Vision}, vol.~60, no.~2, pp.~91--110, 2004.
+
+\bibitem{ransac}
+M.~A. Fischler y R.~C. Bolles, ``Random sample consensus: A paradigm for model
+fitting with applications to image analysis and automated cartography,''
+\emph{Commun. ACM}, vol.~24, no.~6, pp.~381--395, 1981.
+
+\bibitem{sahi}
+F.~C. Akyon, S.~O. Altinuc y A.~Temizel, ``Slicing aided hyper inference and
+fine-tuning for small object detection,'' en \emph{Proc. IEEE Int. Conf. Image
+Processing (ICIP)}, 2022, pp.~966--970.
+
+\bibitem{colmap_sfm}
+J.~L. Schönberger y J.-M. Frahm, ``Structure-from-motion revisited,'' en
+\emph{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2016.
+
+\bibitem{colmap_mvs}
+J.~L. Schönberger, E.~Zheng, M.~Pollefeys y J.-M. Frahm, ``Pixelwise view
+selection for unstructured multi-view stereo,'' en \emph{Proc. European Conf.
+Computer Vision (ECCV)}, 2016.
+
+\bibitem{yolact}
+D.~Bolya, C.~Zhou, F.~Xiao y Y.~J. Lee, ``YOLACT: Real-time instance
+segmentation,'' en \emph{Proc. IEEE/CVF Int. Conf. Computer Vision (ICCV)},
+2019.
+
+\bibitem{centernet}
+X.~Zhou, D.~Wang y P.~Krähenbühl, ``Objects as points,'' arXiv:1904.07850,
+2019.
+
+\bibitem{resnet}
+K.~He, X.~Zhang, S.~Ren y J.~Sun, ``Deep residual learning for image
+recognition,'' en \emph{Proc. IEEE Conf. Computer Vision and Pattern Recognition
+(CVPR)}, 2016.
+
+\bibitem{fpn}
+T.-Y.~Lin, P.~Dollár, R.~Girshick, K.~He, B.~Hariharan y S.~Belongie, ``Feature
+pyramid networks for object detection,'' en \emph{Proc. IEEE Conf. Computer
+Vision and Pattern Recognition (CVPR)}, 2017.
+
+\bibitem{focal}
+T.-Y.~Lin, P.~Goyal, R.~Girshick, K.~He y P.~Dollár, ``Focal loss for dense
+object detection,'' en \emph{Proc. IEEE Int. Conf. Computer Vision (ICCV)},
+2017.
+
+\bibitem{imagenet}
+J.~Deng, W.~Dong, R.~Socher, L.-J.~Li, K.~Li y L.~Fei-Fei, ``ImageNet: A
+large-scale hierarchical image database,'' en \emph{Proc. IEEE Conf. Computer
+Vision and Pattern Recognition (CVPR)}, 2009.
+
+\bibitem{fastrcnn}
+R.~Girshick, ``Fast R-CNN,'' en \emph{Proc. IEEE Int. Conf. Computer Vision
+(ICCV)}, 2015.
+
+\bibitem{adamw}
+I.~Loshchilov y F.~Hutter, ``Decoupled weight decay regularization,'' en
+\emph{Proc. Int. Conf. Learning Representations (ICLR)}, 2019.
+
+\bibitem{hungarian}
+H.~W. Kuhn, ``The Hungarian method for the assignment problem,'' \emph{Naval
+Research Logistics Quarterly}, vol.~2, no.~1--2, pp.~83--97, 1955.
+
+\bibitem{coco}
+T.-Y.~Lin \emph{et~al.}, ``Microsoft COCO: Common objects in context,'' en
+\emph{Proc. European Conf. Computer Vision (ECCV)}, 2014.
+
+\bibitem{umeyama}
+S.~Umeyama, ``Least-squares estimation of transformation parameters between two
+point patterns,'' \emph{IEEE Trans. Pattern Analysis and Machine Intelligence},
+vol.~13, no.~4, pp.~376--380, 1991.
+
+\bibitem{p3p}
+X.-S. Gao, X.-R. Hou, J. Tang y H.-F. Cheng, ``Complete solution
+classification for the perspective-three-point problem,'' \emph{IEEE Trans.
+Pattern Analysis and Machine Intelligence}, vol.~25, no.~8, pp.~930--943, 2003.
+
+\bibitem{ba}
+B.~Triggs, P.~F. McLauchlan, R.~I. Hartley y A.~W. Fitzgibbon, ``Bundle
+adjustment---A modern synthesis,'' en \emph{Vision Algorithms: Theory and
+Practice}, LNCS 1883, Springer, 2000, pp.~298--372.
+
+\bibitem{open3d}
+Q.-Y. Zhou, J.~Park y V.~Koltun, ``Open3D: A modern library for 3D data
+processing,'' arXiv:1801.09847, 2018.
+
+\bibitem{poisson_blending}
+P.~Pérez, M.~Gangnet y A.~Blake, ``Poisson image editing,'' \emph{ACM Trans.
+Graphics}, vol.~22, no.~3, pp.~313--318, 2003.
+
+\end{thebibliography}
+
+\end{document}
