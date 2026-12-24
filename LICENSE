@@ -1,0 +1,22 @@
+Tower Vision
+
+Copyright © 2026 Agustín Patruno Carranza, Catalina Hirsch and Mathias Kneipp.
+All rights reserved except as stated below.
+
+This repository presents an academic project for demonstration and portfolio
+purposes. You may view the source code and documentation, download or clone
+the repository, and run the included demo locally for personal evaluation.
+This permission covers the local copies needed for those purposes.
+
+Any other use of the authors' original work, including modification,
+redistribution or commercial use, requires prior written permission from
+the relevant rights holders.
+
+These terms do not limit rights granted by applicable law or by GitHub's
+Terms of Service, including the right to view and fork a public repository
+on GitHub.
+
+Third-party software, photographs, datasets, model weights and other
+third-party materials remain subject to their respective terms. This notice
+grants no additional rights to those materials. The license for the bundled
+Plotly.js library is in expo/vendor/plotly.LICENSE.txt.
