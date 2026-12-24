@@ -11,6 +11,23 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class RepositoryTests(unittest.TestCase):
+    @unittest.skipUnless((ROOT / ".git").exists(), "Requiere un clon de Git")
+    def test_private_data_stays_out_of_git(self):
+        paths = subprocess.check_output(
+            [
+                "git",
+                "ls-files",
+                "-z",
+                "--",
+                "data/",
+                "artifacts/",
+                "weights/",
+                ":(glob)**/metadata_center*.json*",
+            ],
+            cwd=ROOT,
+        )
+        self.assertFalse(paths, "Hay datos de trabajo en el índice de Git")
+
     def test_local_links(self):
         # En un clon interesa lo que se distribuye, incluso si hay datos
         # descargados en carpetas ignoradas. En el ZIP no existe el índice.

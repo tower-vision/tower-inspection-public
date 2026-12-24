@@ -8,8 +8,8 @@ Muestra tres tipos de muestra con pocos ejemplos fijos:
 
 - fotos reales de dron, una por torre;
 - máscaras de la torre propuestas por SAM 3 (``data/annotations/segmentation``);
-- etiquetas a mano: la máscara revisada y rellenada (``data/revision_rellenas/final``)
-  y los centros de daño marcados en el visor.
+- etiquetas a mano: la máscara revisada y rellenada (``data/raw/annotations/segmentation/masks``)
+  y detalles de pintura sin las coordenadas de las etiquetas.
 
 Los conteos del panel se calculan con los mismos archivos.
 """
@@ -30,7 +30,7 @@ from config.dataset import CENTER_METADATA
 
 RAW = ROOT / "data/raw"
 SAM = ROOT / "data/annotations/segmentation"
-REVISED = ROOT / "data/revision_rellenas/final"
+REVISED = RAW / "annotations/segmentation/masks"
 OUT = ROOT / "expo/data/dataset"
 JS = ROOT / "expo/data/dataset.js"
 
@@ -83,13 +83,6 @@ def densest(points: list, size: tuple[int, int], crop: tuple[int, int], margin: 
     return corner
 
 
-def in_crop(points: list, corner: tuple[int, int], crop: tuple[int, int]) -> list:
-    """Puntos dentro del recorte, en coordenadas de la imagen exportada."""
-    sx, sy = TILE[0] / crop[0], TILE[1] / crop[1]
-    return [[round((x - corner[0]) * sx), round((y - corner[1]) * sy)]
-            for x, y in points if corner[0] <= x < corner[0] + crop[0] and corner[1] <= y < corner[1] + crop[1]]
-
-
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     with CENTER_METADATA.open(encoding="utf-8") as manifest:
@@ -119,8 +112,7 @@ def main() -> None:
         corner = densest(pts, (row["width"], row["height"]), MANUAL_CROP)
         photo = Image.open(RAW / tower / "detection" / name).convert("RGB")
         crop = photo.crop((*corner, corner[0] + MANUAL_CROP[0], corner[1] + MANUAL_CROP[1]))
-        shown = in_crop(pts, corner, MANUAL_CROP)
-        hand.append({"src": save(crop, f"centers_{tower}.jpg"), "tag": f"{tower} · {len(shown)} centros a mano", "cross": shown})
+        hand.append({"src": save(crop, f"centers_{tower}.jpg"), "tag": f"{tower} · detalle de pintura"})
 
     data = {
         "tile": list(TILE),

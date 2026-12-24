@@ -30,6 +30,16 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(jpeg[:2], b"\xff\xd8")
         self.assertEqual(jpeg[-2:], b"\xff\xd9")
 
+    def test_demo_omits_annotation_coordinates(self):
+        det = self.demo["deteccion"]
+        for key in ("manual", "referencia", "revisada"):
+            self.assertNotIn(key, det)
+        examples = read_assignment(EXPO / "data/dataset.js", "window.DATASET")
+        for group in examples["grupos"].values():
+            for example in group:
+                self.assertNotIn("cross", example)
+                self.assertTrue((EXPO / example["src"]).is_file(), example["src"])
+
     def test_model_and_totals(self):
         det = self.demo["deteccion"]
         self.assertEqual(det["modelo"], DETECTOR)

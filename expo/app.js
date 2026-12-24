@@ -50,11 +50,6 @@ function drawCenters(svg, thr, r = 19) {
   });
   return g;
 }
-function drawReference(svg, s = 30) {
-  const g = el("g", {}, svg);
-  for (const [x, y] of D.deteccion.referencia) el("path", { d: `M${x - s} ${y}H${x + s}M${x} ${y - s}V${y + s}`, class: "man" }, g);
-  return g;
-}
 function showInset(box, caption, decorate, cls = "") {
   inset.className = `inset ${cls}`;
   insetSvg.setAttribute("viewBox", box.join(" "));
@@ -289,9 +284,9 @@ const DS_GROUPS = [
   { id: "sam", label: "Etiquetas de SAM 3", sub: `Prompt: “${DS.prompt}”`,
     stats: () => [["Máscaras automáticas", fmt(DS.totales.fotos), "tower"], ["Revisadas después a mano", fmt(DS.totales.mascaras_revisadas), "pink"]],
     legend: () => [[css("--tower"), "Torre según SAM 3"]] },
-  { id: "mano", label: "Etiquetas a mano", sub: "Máscara revisada y centros de cada daño",
+  { id: "mano", label: "Etiquetas a mano", sub: "Máscara revisada y detalles de pintura",
     stats: () => [["Fotos con centros a mano", fmt(DS.totales.revisadas), "pink"], ["Centros marcados", fmt(DS.totales.centros), "pink"]],
-    legend: () => [[css("--tower"), "Máscara revisada y rellenada"], [css("--manual"), "Centro de un daño, marcado a mano"]] },
+    legend: () => [[css("--tower"), "Máscara revisada y rellenada"]] },
 ];
 
 /* ---------- pasos ---------- */
@@ -365,24 +360,19 @@ const STEPS = [
     render() {
       stage.dataset.view = "dataset";
       photo.innerHTML = "";
-      // Se precargan las 16 imágenes para que cambiar de tipo no muestre cuadros vacíos.
+      // Se precargan las imágenes para que cambiar de tipo no muestre cuadros vacíos.
       for (const t of Object.values(DS.grupos).flat()) new Image().src = t.src;
       const grid = html("div", { class: "ds-grid" });
       hud.appendChild(grid);
       const tabs = html("div", { class: "ds-tabs", role: "tablist", "aria-label": "Tipos de muestra" });
       const legend = html("div", { class: "legend" });
       controls.append(tabs, legend);
-      const [tw, th] = DS.tile;
       const show = (k) => {
         const g = DS_GROUPS[k];
         [...tabs.children].forEach((b, j) => b.setAttribute("aria-selected", String(j === k)));
         grid.innerHTML = "";
         for (const t of DS.grupos[g.id]) {
           const fig = html("figure", { class: "ds-tile" }, `<img src="${t.src}" alt="" decoding="async">`);
-          if (t.cross) {
-            const svg = el("svg", { viewBox: `0 0 ${tw} ${th}`, preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true" }, fig);
-            for (const [x, y] of t.cross || []) el("path", { d: `M${x - 16} ${y}H${x + 16}M${x} ${y - 16}V${y + 16}`, class: "man" }, svg);
-          }
           fig.appendChild(html("figcaption", { class: "tag" }, t.tag));
           grid.appendChild(fig);
         }
@@ -489,18 +479,17 @@ const STEPS = [
     hint: `Tocá una marca para ampliarla. La fusión 3D usa el umbral original de ${D.deteccion.umbral.toLocaleString("es-AR")}.`,
     render() {
       stage.dataset.view = "photo";
-      const label = D.deteccion.revisada ? "Marcas revisadas" : "Propuestas de IA sin revisar";
-      let thr = D.deteccion.umbral, compare = false, layer, reference, zoom = null;
+      let thr = D.deteccion.umbral, visible = true, layer, zoom = null;
       const ex = D.recortes.ejemplo;
       const loupe = () => {
         const b = zoom ? zoom.box : [ex.x0, ex.y0, ex.w, ex.h];
         const n = D.deteccion.centros.filter(([x, y, c]) => c >= thr && x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]).length;
         showInset(b, `<span>${zoom ? zoom.title : "ZOOM · 1024 × 1024 px"}</span><b>${n} PUNTOS</b>`,
-          (s) => { drawCenters(s, thr, 12); if (compare) drawReference(s, 22); });
+          (s) => { if (visible) drawCenters(s, thr, 12); });
       };
       const redraw = () => {
         layer?.remove();
-        layer = drawCenters(photo, thr);
+        layer = drawCenters(photo, visible ? thr : Infinity);
         layer.onclick = (e) => {
           const i = e.target.dataset.i;
           if (i == null) return;
@@ -511,8 +500,9 @@ const STEPS = [
           zoom = { box: around(x, y), title: `CONFIANZA ${confidence(c)}` };
           loupe();
         };
-        setStats([["Puntos aceptados", fmt(D.deteccion.centros.filter((c) => c[2] >= thr).length), "damage"],
-          [label, fmt(D.deteccion.referencia.length), "pink"]]);
+        const accepted = D.deteccion.centros.filter((c) => c[2] >= thr).length;
+        setStats([["Puntos aceptados", fmt(accepted), "damage"],
+          ["Bajo el umbral", fmt(D.deteccion.centros.length - accepted)]]);
         loupe();
       };
       drawPhoto();
@@ -521,12 +511,8 @@ const STEPS = [
       redraw();
       controls.append(
         slider("Umbral de confianza", { min: D.deteccion.umbral_minimo, max: 0.99, step: 0.01, value: thr }, [confidence(D.deteccion.umbral_minimo) + " · MÁS PUNTOS", "0,99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
-        toggle(D.deteccion.revisada ? "Comparar con marcas revisadas" : "Comparar con propuestas de IA sin revisar", false, (on) => {
-          compare = on;
-          if (on) reference = drawReference(photo); else reference?.remove();
-          loupe();
-        }),
-        html("div", { class: "legend" }, legendHtml([[css("--damage"), "Detectado por el modelo"], [css("--manual"), label]])));
+        toggle("Mostrar detecciones", true, (on) => { visible = on; redraw(); }),
+        html("div", { class: "legend" }, legendHtml([[css("--damage"), "Detectado por el modelo"]])));
     },
   },
   {

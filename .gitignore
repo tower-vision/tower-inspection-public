@@ -1,0 +1,143 @@
+# Python: bytecode, extensiones y empaquetado
+__pycache__/
+*.py[codz]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+*.egg
+.eggs/
+pip-wheel-metadata/
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Entornos virtuales y gestores de paquetes
+.venv/
+.venv-*/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+__pypackages__/
+.pdm-python
+.pdm-build/
+.pixi/*
+!.pixi/config.toml
+# Versionar .python-version y los lockfiles para reproducir el entorno.
+
+# Credenciales y configuracion privada; permitir plantillas sin secretos
+.env
+.env.*
+!.env.example
+!.env.template
+.envrc
+.pypirc
+.netrc
+*.pem
+*.key
+*.p12
+*.pfx
+.huggingface/
+.aws/
+.streamlit/secrets.toml
+
+# Caches, pruebas y cobertura
+.cache/
+.pytest_cache/
+.ruff_cache/
+.poster-reference.*/
+.mypy_cache/
+.dmypy.json
+.hypothesis/
+.tox/
+.nox/
+.pyre/
+.pytype/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+*.cover
+*.py.cover
+*.lcov
+cython_debug/
+
+# Notebooks: versionar los .ipynb, excluir sus checkpoints y estado local
+.ipynb_checkpoints/
+.ipython/
+profile_default/
+ipython_config.py
+__marimo__/
+marimo/_static/
+marimo/_lsp/
+
+# Datos privados. Incluso las anotaciones y máscaras se descargan desde Hugging Face.
+/data/
+
+# Pesos y exportaciones de modelos; distribuirlos fuera de Git o mediante LFS
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+/models/
+/weights/
+/checkpoints/
+
+# Salidas de ejecuciones y reconstrucciones; figuras y tablas siguen versionables
+/runs/
+/outputs/
+/logs/
+*.log
+wandb/
+mlruns/
+mlartifacts/
+lightning_logs/
+events.out.tfevents.*
+
+# Informe LaTeX: conservar fuentes, bibliografia, figuras y tablas
+/report/*.aux
+/report/*.bbl
+/report/*.bcf
+/report/*.blg
+/report/*.fdb_latexmk
+/report/*.fls
+/report/*.lof
+/report/*.lot
+/report/*.out
+/report/*.run.xml
+/report/*.synctex.gz
+/report/*.toc
+/report/*.nav
+/report/*.snm
+/report/*.vrb
+/report/_minted*/
+/report/main.pdf
+
+# Estado local de editores; permitir configuracion compartida de VS Code
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+.spyderproject
+.spyproject
+.ropeproject/
+tempCodeRunnerFile.py
+*.swp
+*.swo
+*~
+
+# Archivos del sistema operativo
+.DS_Store
+._*
+Thumbs.db
+Desktop.ini
+
+# Resultados, reconstrucciones y lotes de revisión locales.
+/artifacts/
+pilot_export*.json

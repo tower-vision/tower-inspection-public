@@ -25,7 +25,6 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
     sys.path.insert(0, str(ROOT))
-from config.dataset import CENTER_METADATA
 from scripts.expo.detector import (
     DET_CONF,
     DET_WEIGHTS,
@@ -178,19 +177,6 @@ def render_tower(X, C, dam, conf, cams) -> None:
     save(fig, "reconstruccion.png")
 
 
-def reference_points(photo: str) -> tuple[list, bool]:
-    """El manifiesto también contiene propuestas de IA que siguen pendientes."""
-    review = CENTER_METADATA.with_name("metadata_center_review.json")
-    records = json.loads(review.read_text(encoding="utf-8"))["records"]
-    key = f"T02/detection/{photo}"
-    reviewed = any(r["file_name"] == key and r["status"] == "reviewed" for r in records)
-    with CENTER_METADATA.open(encoding="utf-8") as stream:
-        for row in map(json.loads, stream):
-            if row["file_name"] == key:
-                return row["objects"]["center"], reviewed
-    return [], False
-
-
 def main(photo: str, device: str = "cpu") -> None:
     from src.fusion import geometry as fg
     from src.fusion.pipeline import damages_3d, lift, load_or_detect, load_scene
@@ -202,7 +188,6 @@ def main(photo: str, device: str = "cpu") -> None:
         raise ValueError(f"Se esperaba una foto de detección registrada para {photo}.")
     photo_key = photo_keys[0]
     src, image = scene.index[photo_key], scene.images[photo_key]
-    reference, reviewed = reference_points(photo)
     all_det = load_or_detect(scene, DET_WEIGHTS, FUSION, DET_CONF, MERGE_PX, device=device)
     det = all_det[all_det.image_name == photo_key]
     hits = lift(scene, all_det)
@@ -261,8 +246,6 @@ def main(photo: str, device: str = "cpu") -> None:
             modelo=DETECTOR, umbral=DET_CONF, umbral_minimo=DET_CONF, radio=MERGE_PX,
             centros=[[round(x, 1), round(y, 1), round(c, 3)]
                      for x, y, c in det[["x", "y", "confidence"]].to_numpy()],
-            referencia=[[round(x, 1), round(y, 1)] for x, y in reference],
-            revisada=reviewed,
         ),
         nube=dict(xyz=r3(xyz), rgb=rgb.ravel().tolist(), puntos=n_cloud),
         camaras=dict(centros=cams, foto=r3(fr)),

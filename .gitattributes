@@ -1,0 +1,5 @@
+# Publicaciones y datos generados. El código fuente de la demo vive en expo/.
+expo/vendor/** linguist-vendored
+expo/data/** linguist-generated
+expo/data/**/*.js -diff
+expo/data/*.js -diff
