@@ -19,7 +19,6 @@ from multiprocessing import get_context
 from pathlib import Path
 
 import numpy as np
-import pandas as pd
 import plotly
 from PIL import Image
 
@@ -27,7 +26,16 @@ ROOT = Path(__file__).resolve().parents[2]
 if not __package__:
     sys.path.insert(0, str(ROOT))
 from config.dataset import CENTER_METADATA
-from scripts.expo.detector import DET_CONF, DET_WEIGHTS, DETECTOR, MERGE_PX
+from scripts.expo.detector import (
+    DET_CONF,
+    DET_WEIGHTS,
+    DETECTOR,
+    FUS_EPS,
+    MERGE_PX,
+    SEG_CONF,
+    SEG_IMGSZ,
+    SEG_WEIGHTS,
+)
 from src.cropping import Cropper  # noqa: E402
 from src.cropping.geometry import grid_windows  # noqa: E402
 
@@ -38,22 +46,16 @@ OUT = ROOT / "expo"
 DATA = OUT / "data"
 PHOTO_WIDTH = 2048          # ancho de la foto exportada (las coordenadas quedan en px originales)
 VOXEL = 0.03                # submuestreo de la nube para que el 3D sea fluido
-SEG_WEIGHTS = ROOT / "weights/segmentation/yolo26l_seg_1056_seed42/best.pt"
-SEG_IMGSZ = 1056            # resolución de entrenamiento del segmentador
-SEG_CONF = 0.10             # umbral con el que se evaluó YOLO26L en test
 
 
 def segment(path: Path) -> np.ndarray:
-    """Máscara de la torre del frente predicha por YOLO26L-seg: unión de sus instancias."""
+    """Máscara de la torre del frente predicha por YOLO26M-seg: unión de sus instancias."""
     from ultralytics import YOLO
 
-    weights = SEG_WEIGHTS
-    if not weights.is_file():
-        weights = ROOT / "artifacts/segmentation" / weights.parent.name / "weights/best.pt"
-    r = YOLO(str(weights)).predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF,
+    r = YOLO(str(SEG_WEIGHTS)).predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF,
                                        retina_masks=True, verbose=False)[0]
     if r.masks is None:
-        raise RuntimeError(f"YOLO26L no segmentó torre en {path.name}.")
+        raise RuntimeError(f"YOLO26M no segmentó torre en {path.name}.")
     return r.masks.data.cpu().numpy().any(0)
 
 
@@ -76,7 +78,7 @@ def plan_windows(mask: np.ndarray, W: int, H: int):
 
 def segmentation_info(mask: np.ndarray, windows: list) -> dict:
     kept = sum(w[4] for w in windows)
-    return dict(src="data/mascara.png", modelo="YOLO26L-seg", cobertura=round(float(mask.mean()), 3),
+    return dict(src="data/mascara.png", modelo="YOLO26M-seg", cobertura=round(float(mask.mean()), 3),
                 ventanas=len(windows), con_torre=kept)
 
 
@@ -176,6 +178,19 @@ def render_tower(X, C, dam, conf, cams) -> None:
     save(fig, "reconstruccion.png")
 
 
+def reference_points(photo: str) -> tuple[list, bool]:
+    """El manifiesto también contiene propuestas de IA que siguen pendientes."""
+    review = CENTER_METADATA.with_name("metadata_center_review.json")
+    records = json.loads(review.read_text(encoding="utf-8"))["records"]
+    key = f"T02/detection/{photo}"
+    reviewed = any(r["file_name"] == key and r["status"] == "reviewed" for r in records)
+    with CENTER_METADATA.open(encoding="utf-8") as stream:
+        for row in map(json.loads, stream):
+            if row["file_name"] == key:
+                return row["objects"]["center"], reviewed
+    return [], False
+
+
 def main(photo: str, device: str = "cpu") -> None:
     from src.fusion import geometry as fg
     from src.fusion.pipeline import damages_3d, lift, load_or_detect, load_scene
@@ -187,10 +202,11 @@ def main(photo: str, device: str = "cpu") -> None:
         raise ValueError(f"Se esperaba una foto de detección registrada para {photo}.")
     photo_key = photo_keys[0]
     src, image = scene.index[photo_key], scene.images[photo_key]
+    reference, reviewed = reference_points(photo)
     all_det = load_or_detect(scene, DET_WEIGHTS, FUSION, DET_CONF, MERGE_PX, device=device)
     det = all_det[all_det.image_name == photo_key]
     hits = lift(scene, all_det)
-    dam, _ = damages_3d(scene, hits, eps=0.02, min_fotos=2)
+    dam, _ = damages_3d(scene, hits, eps=FUS_EPS, min_fotos=2)
     # PyTorch y COLMAP cargan runtimes OpenMP distintos en macOS.
     with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
         mask = pool.submit(segment, src).result()
@@ -212,10 +228,7 @@ def main(photo: str, device: str = "cpu") -> None:
     # 3. Recortes: grilla completa y ventanas que tocan la torre
     cfg, windows = plan_windows(mask, W, H)
 
-    # 4. Detección: centros del detector de la expo y anotación manual
-    ann = pd.read_json(CENTER_METADATA, lines=True)
-    ann = ann[(ann.file_name.map(lambda f: Path(f).name) == photo) & (ann.center_source == "manual")]
-    manual = ann.iloc[0].objects["center"] if len(ann) else []
+    # 4. Detección: ampliar la ventana con más centros del modelo final.
     best = max((w for w in windows if w[4]), key=lambda w: (
         (det.x.between(w[0], w[0] + w[2]) & det.y.between(w[1], w[1] + w[3])).sum()))
     x0, y0, ww, wh = best[:4]
@@ -244,9 +257,13 @@ def main(photo: str, device: str = "cpu") -> None:
         mascara=segmentation_info(mask, windows),
         recortes=dict(ventana=cfg.window, paso=cfg.stride, ventanas=windows,
                       ejemplo=dict(src="data/recorte.jpg", x0=x0, y0=y0, w=ww, h=wh)),
-        deteccion=dict(modelo=DETECTOR, umbral=DET_CONF, umbral_minimo=DET_CONF, centros=[[round(x, 1), round(y, 1), round(c, 3)]
-                                              for x, y, c in det[["x", "y", "confidence"]].to_numpy()],
-                       manual=[[round(x, 1), round(y, 1)] for x, y in manual]),
+        deteccion=dict(
+            modelo=DETECTOR, umbral=DET_CONF, umbral_minimo=DET_CONF, radio=MERGE_PX,
+            centros=[[round(x, 1), round(y, 1), round(c, 3)]
+                     for x, y, c in det[["x", "y", "confidence"]].to_numpy()],
+            referencia=[[round(x, 1), round(y, 1)] for x, y in reference],
+            revisada=reviewed,
+        ),
         nube=dict(xyz=r3(xyz), rgb=rgb.ravel().tolist(), puntos=n_cloud),
         camaras=dict(centros=cams, foto=r3(fr)),
         fusion=dict(px=[[round(x, 1), round(y, 1)] for x, y in mine[["x", "y"]].to_numpy()],

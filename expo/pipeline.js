@@ -93,7 +93,7 @@ function show(i) {
   $("#empty").hidden = true;
   frame.classList.add("has-photo");
   $("#view-meta").innerHTML = `<span>Foto <b>${num(i)}</b> de ${FOTOS.length}</span><span><b>${fmt(f.altura, 1)} m</b> de altura</span>
-    <span class="damage"><b>${f.detecciones}</b> desprendimientos</span>`;
+    <span class="damage"><b>${f.detecciones}</b> detecciones</span>`;
   $("#bar").hidden = false;
   $("#run").hidden = !f.seg;                   // sin las imágenes del pipeline no hay nada que ejecutar
   for (const el of [$("#bar")]) { el.classList.remove("reveal"); void el.offsetWidth; el.classList.add("reveal"); }
@@ -481,7 +481,7 @@ async function sceneGrid(t, f) {
 /* 3 · Solo donde hay torre: la máscara descarta las ventanas de puro fondo. */
 async function sceneSelect(t, f) {
   const r = f.recortes, n = r.ventanas.filter((w) => w[4]).length;
-  caption("Solo donde <br>hay torre", "Lo que le agregamos a SAHI: con la máscara de la segmentación se descartan las ventanas que solo ven fondo. Menos trabajo y menos falsas alarmas.");
+  caption("Solo donde <br>hay torre", "La máscara permite distinguir los recortes con estructura de aquellos que solo muestran el fondo. Elegimos uno con torre para observar los votos de la red.");
   put(pic(f.src), ...GRID_PH);
   const mask = put(pic(`${f.seg.dir}/mascara.png`, "f-img"), ...GRID_PH);
   mask.style.boxShadow = "none";
@@ -500,7 +500,7 @@ async function sceneSelect(t, f) {
 async function sceneCrops(t, f) {
   const r = f.recortes, d = f.seg.dir;
   const kept = r.ventanas.map((w, k) => [w, k]).filter(([w]) => w[4]);
-  caption("Cada recorte, <br>a la red", `Las ${kept.length} ventanas elegidas se recortan a resolución completa, ${r.ventana} × ${r.ventana} px cada una: son las entradas del detector.`);
+  caption("Cada recorte, <br>a la red", `Mostramos las ${kept.length} ventanas con estructura a resolución original. Para la evaluación completa, el detector procesa las ${r.ventanas.length} ventanas de la grilla.`);
   const photo = put(pic(f.src), ...GRID_PH);
   const wins = drawWindows(f, (w) => (w[4] ? "keep" : "off"));
   await wait(700, t);
@@ -516,7 +516,7 @@ async function sceneCrops(t, f) {
     ], { duration: 1100, delay: 400 + q * 70, easing: "cubic-bezier(.65,0,.35,1)" }, t);
   }));
   const rows = Math.ceil(kept.length / cols);
-  put(box("f-note", `<b>${kept.length}</b> recortes de ${r.ventana} × ${r.ventana} px → detector`), x0, y0 + rows * (ts + tg) + 4);
+  put(box("f-note", `<b>${kept.length}</b> recortes de ${r.ventana} × ${r.ventana} px con torre`), x0, y0 + rows * (ts + tg) + 4);
   formula(`x<sub>k</sub> ∈ ℝ<sup>3 × ${r.ventana} × ${r.ventana}</sup>,&nbsp; k = 1 … ${kept.length}`);
   await wait(3400, t);
 }
@@ -598,7 +598,7 @@ async function sceneHeat(t, f) {
   put(box("f-note", `puntaje · ${e.celdas[0]} × ${e.celdas[1]} celdas`), B[0], B[1] + B[3] + 16);
   formula(`s = σ(f<sub>θ</sub>(x)) ∈ [0, 1]<sup>${e.celdas[1]} × ${e.celdas[0]}</sup>`);
   await wait(1800, t);
-  caption("Donde se enciende, <br>hay daño", "Superpuesto al recorte, el mapa se enciende justo sobre los desprendimientos de pintura.");
+  caption("Zonas de <br>mayor confianza", "El mapa resalta las zonas donde la red estima que hay pérdida de pintura.");
   const over = put(pic(`${d}/det_heat.webp`, "f-img f-blend"), ...B);
   await anim(over, [{ left: P(B[0], VW) }, { left: P(A[0], VW) }], { duration: 1300, easing: "cubic-bezier(.65,0,.35,1)" }, t);
   const z = e.zona, [zx, zy] = at(A, z[0], z[1]);
@@ -651,7 +651,7 @@ async function sceneVotes(t, f) {
 /* 3 · Fusión: los votos firmes del recorte se juntan en un centro por daño. */
 async function sceneMerge(t, f) {
   const e = f.deteccion, d = f.seg.dir;
-  caption("Votos que <br>se juntan", `Quedan los votos con puntaje ≥ ${e.umbral}. El más seguro absorbe a sus vecinos a menos de ${e.radio} px: lo que sobrevive es un centro por daño.`);
+  caption("Votos que <br>se juntan", `Tomamos los votos con confianza ≥ ${fmt(e.umbral, 2)}. Conservamos el más seguro de cada grupo y descartamos los vecinos en un radio de ${e.radio} px.`);
   const C = [700, 90, 540, 540];
   const crop = put(pic(`${d}/det_crop.webp`), ...C);
   await fadeIn(crop, 500, t);
@@ -704,7 +704,7 @@ async function scenePhoto(t, f) {
     setTimeout(() => { if (running) note.innerHTML = `<b>${k + 1}</b> centros de daño`; }, delay);
     return pop(c, delay, t);
   }));
-  note.innerHTML = `<b>${n}</b> centros de daño en la foto · conf ≥ ${e.umbral}`;
+  note.innerHTML = `<b>${n}</b> centros de daño en la foto · conf ≥ ${fmt(e.umbral, 2)}`;
   await wait(3600, t);
 }
 
@@ -750,7 +750,7 @@ async function fastSeg(t, f) {
 async function fastCrops(t, f) {
   const r = f.recortes, d = f.seg.dir;
   const kept = r.ventanas.map((w, k) => [w, k]).filter(([w]) => w[4]);
-  caption("Recortes <br>con SAHI", `SAHI recorre la foto con ventanas de ${r.ventana} px a resolución completa; con la máscara solo siguen las que tocan la torre: ${kept.length} de ${r.ventanas.length}.`);
+  caption("Recortes <br>con SAHI", `SAHI recorre la foto con ventanas de ${r.ventana} px a resolución completa. La máscara destaca las que tocan la torre, ${kept.length} de ${r.ventanas.length}.`);
   const photo = put(pic(f.src), ...GRID_PH);
   const mask = put(pic(`${f.seg.dir}/mascara.png`, "f-img"), ...GRID_PH);
   mask.style.boxShadow = "none";
@@ -771,7 +771,7 @@ async function fastCrops(t, f) {
       { left: P(x, VW), top: P(y, VH), width: P(ts, VW), height: P(ts, VH) },
     ], { duration: 800, delay: q * 35, easing: "cubic-bezier(.65,0,.35,1)" }, t);
   }));
-  put(box("f-note", `<b>${kept.length}</b> recortes de ${r.ventana} × ${r.ventana} px → detector`), x0, y0 + Math.ceil(kept.length / cols) * (ts + tg) + 4);
+  put(box("f-note", `<b>${kept.length}</b> recortes de ${r.ventana} × ${r.ventana} px con torre`), x0, y0 + Math.ceil(kept.length / cols) * (ts + tg) + 4);
   await wait(1600, t);
 }
 
@@ -799,7 +799,7 @@ async function fastDet(t, f) {
   await Promise.all(centers.map((n, k) => pop(n, k * 25, t, 300)));
   await wait(1000, t);
   // Lo mismo en todos los recortes: la foto completa con todos los centros.
-  caption("Todos los <br>desprendimientos", `Lo mismo en cada recorte, fusionado sobre la foto: ${e.foto.length} centros de daño con confianza ≥ ${e.umbral}.`);
+  caption("Detecciones <br>en la foto", `Al combinar los votos de la grilla completa, quedan ${e.foto.length} posibles centros de deterioro con confianza ≥ ${fmt(e.umbral, 2)}.`);
   for (const el of [crop, heat]) anim(el, [{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 400 }, t);
   centers.forEach((n) => anim(n, [{ opacity: 1 }, { opacity: 0 }], { duration: 300 }, t));
   const photo = put(pic(f.src), ...GRID_PH);
@@ -937,7 +937,7 @@ function camLerp(a, b, e) {
     f: lerp(a.f, b.f, e), px: lerp(a.px, b.px, e), py: lerp(a.py, b.py, e) };
 }
 const groupCaption = (fu) => ["Los impactos <br>se agrupan",
-  `Cada foto ubicó el daño por su cuenta, con su rayo y la nube; ninguna se empareja con otra. Los impactos a menos de ${String(fu.eps).replace(".", ",")} (unidades del modelo) son el mismo daño: detectado en ${fu.fotos} fotos, queda confirmado (≥ 2).`];
+  `Agrupamos los impactos a menos de ${fmt(fu.eps, 2)} unidades del modelo. En este caso, ${fu.fotos} fotos señalan la misma zona de la torre.`];
 
 /* 1 · Un rayo por centro: la nube densa ya existe (SfM + MVS). Desde la foto elegida la
    cámara se corre de costado: el rayo del centro atraviesa la nube y el daño queda en el

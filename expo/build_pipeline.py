@@ -29,16 +29,23 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from scripts.expo.detector import DET_CONF, DET_WEIGHTS, DETECTOR, MERGE_PX
+from scripts.expo.detector import (
+    DET_CONF,
+    DET_WEIGHTS,
+    DETECTOR,
+    FUS_EPS,
+    MERGE_PX,
+    SEG_CONF,
+    SEG_IMGSZ,
+    SEG_WEIGHTS,
+)
 
 RAW = ROOT / "data/raw/T02"
 FUSION = ROOT / "artifacts/fusion/T02"
-SEG_WEIGHTS = ROOT / "weights/segmentation/yolo26m_seg_1056_seed42/best.pt"
 OUT = Path(__file__).resolve().parent / "data"
 WIDTH = 1600            # ancho exportado: nítido en la carta del fichero y en el centro
 POOL = 12               # se eligen 12 tomas variadas y el fichero muestra las primeras
 MIN_GAP = 6             # tomas a menos de 6 fotos de distancia se parecen demasiado
-IMGSZ = 1056            # resolución de entrada con la que se entrenó YOLO26M-seg
 TOWER = (63, 208, 224)  # --tower
 
 
@@ -171,7 +178,7 @@ class Segmenter:
     def __call__(self, path: Path, folder: Path) -> dict:
         import torch
 
-        r = self.model.predict(str(path), imgsz=IMGSZ, verbose=False)[0]
+        r = self.model.predict(str(path), imgsz=SEG_IMGSZ, conf=SEG_CONF, verbose=False)[0]
         extra = self.cap["head"][1]
         protos = extra["proto"][0]                                  # 32 × h × w
         best = int(extra["scores"][0, 0].argmax())                  # la detección de la torre
@@ -254,7 +261,7 @@ def crops_stage(src: Path, mask: np.ndarray, folder: Path, points: pd.DataFrame)
         if on:
             crops.append(fit(Image.fromarray(img[w.y0:w.y0 + w.height, w.x0:w.x0 + w.width]), 360))
     # Zoom: el desprendimiento más seguro sobre la torre, a resolución completa y achicado.
-    side, low = 256, round(256 * IMGSZ / W)
+    side, low = 256, round(256 * SEG_IMGSZ / W)
     away = points[points.x.between(.15 * W, .85 * W) & points.y.between(.15 * H, .85 * H)]   # lejos de los bordes
     points = away if len(away) else points
     inside = points[[bool(mask[min(int(y), H - 1), min(int(x), W - 1)]) for x, y in points[["x", "y"]].to_numpy()]]
@@ -373,7 +380,6 @@ def detection_stage(src: Path, rec: dict, folder: Path, points: pd.DataFrame, mo
 
 
 RECON = ROOT / "artifacts/reconstruction"
-FUS_EPS = 0.04           # impactos 3D a menos de esto son el mismo desprendimiento (unidades del modelo)
 FUS_BIN = 30             # una vista por cada 30° alrededor del daño
 FUS_THUMB = 960          # ancho de las fotos de la ronda
 # Nube para la etapa 3D: la torre fina y el suelo cada vez más ralo al alejarse.
@@ -385,6 +391,7 @@ class FusionContext:
 
     def __init__(self, scene, hits: pd.DataFrame):
         from scipy.spatial import cKDTree
+
         from src.fusion import geometry as fg
 
         self.fg = fg
@@ -417,6 +424,7 @@ def export_cloud(path: Path, scene) -> int:
     import base64
 
     import open3d as o3d
+
     from src.fusion import geometry as fg
     from src.reconstruction.paths import t02_reconstruction
 
@@ -636,7 +644,8 @@ def only_fusion(cloud: bool) -> None:
     text = path.read_text(encoding="utf-8")
     data = json.loads(text[text.index("{"):text.rindex("}") + 1])
     if data.get("detector") != DETECTOR or any(
-        foto.get("deteccion", {}).get("umbral") != DET_CONF for foto in data["fotos"]
+        foto.get("deteccion", {}).get("umbral") != DET_CONF
+        or foto["deteccion"].get("radio") != MERGE_PX for foto in data["fotos"]
     ):
         raise ValueError("Ejecutá la exportación completa para actualizar el detector y la fusión.")
     names = [foto["nombre"] for foto in data["fotos"]]

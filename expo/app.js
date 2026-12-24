@@ -7,6 +7,7 @@ const $ = (s) => document.querySelector(s);
 const NS = "http://www.w3.org/2000/svg";
 const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const fmt = (n) => Number(n).toLocaleString("es-AR");
+const confidence = (n) => n.toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const pct = (x) => `${Math.round(x * 100)}%`;
 const IDLE_MS = 60000;   // sin tocar la pantalla → modo vidriera
 const AUTO_MS = 9000;    // tiempo por paso en modo vidriera
@@ -49,9 +50,9 @@ function drawCenters(svg, thr, r = 19) {
   });
   return g;
 }
-function drawManual(svg, s = 30) {
+function drawReference(svg, s = 30) {
   const g = el("g", {}, svg);
-  for (const [x, y] of D.deteccion.manual) el("path", { d: `M${x - s} ${y}H${x + s}M${x} ${y - s}V${y + s}`, class: "man" }, g);
+  for (const [x, y] of D.deteccion.referencia) el("path", { d: `M${x - s} ${y}H${x + s}M${x} ${y - s}V${y + s}`, class: "man" }, g);
   return g;
 }
 function showInset(box, caption, decorate, cls = "") {
@@ -86,11 +87,11 @@ function toggle(label, on, onChange) {
 }
 function slider(label, { min, max, step, value }, scale, onInput) {
   const box = html("div", { class: "card slider" });
-  box.innerHTML = `<label for="sl">${label}<output>${value.toFixed(2)}</output></label>
+  box.innerHTML = `<label for="sl">${label}<output>${confidence(value)}</output></label>
     <input id="sl" type="range" min="${min}" max="${max}" step="${step}" value="${value}">
     <div class="scale"><span>${scale[0]}</span><span>${scale[1]}</span></div>`;
   const out = box.querySelector("output"), inp = box.querySelector("input");
-  inp.oninput = () => { out.textContent = (+inp.value).toFixed(2); onInput(+inp.value); };
+  inp.oninput = () => { out.textContent = confidence(+inp.value); onInput(+inp.value); };
   return box;
 }
 
@@ -304,7 +305,7 @@ const STEPS = [
           <div class="hero-copy">
             <p class="eyebrow">Trabajo final <span>/</span> Visión artificial</p>
             <h1>Inspección de torres <em>con drones.</em></h1>
-            <p class="intro">Seguí una foto de dron desde el vuelo hasta el mapa 3D con cada desprendimiento de pintura de la estructura.</p>
+            <p class="intro">Seguí una foto de dron desde el vuelo hasta el mapa 3D de posibles pérdidas de pintura en la torre.</p>
             <div class="cta-row">
               <button class="cta" id="start">Empezar el recorrido ${ARROW}</button>
               <button class="cta ghost" id="pipeline">Realizar inferencia ${ARROW}</button>
@@ -329,7 +330,7 @@ const STEPS = [
           <dl class="summary">
             <div><dt>Fotos de dron registradas</dt><dd>${fmt(T.fotos_registradas)}</dd></div>
             <div><dt>Puntos en la reconstrucción</dt><dd>${fmt(D.nube.puntos)}</dd></div>
-            <div><dt>Daños ubicados en 3D</dt><dd>${fmt(T.danos)}</dd></div>
+            <div><dt>Ubicaciones en 3D</dt><dd>${fmt(T.danos)}</dd></div>
           </dl>
         </div>`;
       $("#start").onclick = () => go(1);
@@ -407,10 +408,10 @@ const STEPS = [
     lead: "Un modelo de segmentación pinta cada píxel de la torre del frente. Desde acá, el pasto, los camiones y las estructuras del fondo quedan afuera.",
     hint: "Arrastrá sobre la foto para comparar",
     stats: () => {
-      // Porcentaje de recortes (ventanas) que tocan la torre: los demás no pasan al detector.
+      // La máscara destaca los recortes que tocan la torre.
       const v = D.recortes.ventanas, n = v.filter((w) => w[4]).length, k = n / v.length;
       const de = (m) => `<small style="font-size:.5em;color:var(--muted)"> ${m} de ${v.length}</small>`;
-      return [["Recortes con torre", pct(k) + de(n), "tower"], ["Se descartan", pct(1 - k) + de(v.length - n)]];
+      return [["Recortes con torre", pct(k) + de(n), "tower"], ["Solo fondo", pct(1 - k) + de(v.length - n)]];
     },
     render() {
       stage.dataset.view = "photo";
@@ -450,11 +451,11 @@ const STEPS = [
   {
     nav: "Recortes", kicker: "RECORTES",
     title: "Mirar de cerca, por partes",
-    lead: `Los daños miden pocos píxeles: si se achica la foto, desaparecen. Se recorre en ventanas de ${D.recortes.ventana} px que se solapan y solo se analizan las que tocan la torre.`,
+    lead: `Para conservar los detalles, el detector recorre la foto en ventanas de ${D.recortes.ventana} px que se solapan. La máscara destaca las que tocan la torre.`,
     hint: "Tocá una ventana celeste para verla como la ve el modelo",
     stats: () => {
       const v = D.recortes.ventanas;
-      return [["Ventanas analizadas", `${v.filter((w) => w[4]).length}<small style="font-size:.5em;color:var(--muted)"> / ${v.length}</small>`, "tower"],
+      return [["Ventanas con torre", `${v.filter((w) => w[4]).length}<small style="font-size:.5em;color:var(--muted)"> / ${v.length}</small>`, "tower"],
         ["Solapamiento", `${D.recortes.ventana - D.recortes.paso}<small style="font-size:.5em;color:var(--muted)"> px</small>`]];
     },
     render() {
@@ -483,20 +484,19 @@ const STEPS = [
   },
   {
     nav: "Detección", kicker: "DETECCIÓN",
-    title: "Encontrar cada desprendimiento",
-    lead: D.deteccion.modelo === "resnet18_t01_t04_100_real_100_edited"
-      ? "El detector de centros se entrenó con 100 fotos reales y otras 100 fotos reales editadas con daños sintéticos. Ajustá el umbral para explorar sus detecciones."
-      : "Una red neuronal marca el centro de cada desprendimiento de pintura y le asigna una confianza. Vos elegís cuán segura tiene que estar.",
-    hint: "Mové el umbral o tocá un punto para ampliarlo",
+    title: "Detectar posibles desprendimientos",
+    lead: `Entrenamos ResNet-18 con fotos reales y 200 variantes sintéticas. Center Voting agrupa los votos en un radio de ${D.deteccion.radio} px. Ajustá el umbral para filtrar las marcas.`,
+    hint: `Tocá una marca para ampliarla. La fusión 3D usa el umbral original de ${D.deteccion.umbral.toLocaleString("es-AR")}.`,
     render() {
       stage.dataset.view = "photo";
-      let thr = D.deteccion.umbral, manual = false, layer, man, zoom = null;
+      const label = D.deteccion.revisada ? "Marcas revisadas" : "Propuestas de IA sin revisar";
+      let thr = D.deteccion.umbral, compare = false, layer, reference, zoom = null;
       const ex = D.recortes.ejemplo;
       const loupe = () => {
         const b = zoom ? zoom.box : [ex.x0, ex.y0, ex.w, ex.h];
         const n = D.deteccion.centros.filter(([x, y, c]) => c >= thr && x >= b[0] && x < b[0] + b[2] && y >= b[1] && y < b[1] + b[3]).length;
         showInset(b, `<span>${zoom ? zoom.title : "ZOOM · 1024 × 1024 px"}</span><b>${n} PUNTOS</b>`,
-          (s) => { drawCenters(s, thr, 12); if (manual) drawManual(s, 22); });
+          (s) => { drawCenters(s, thr, 12); if (compare) drawReference(s, 22); });
       };
       const redraw = () => {
         layer?.remove();
@@ -508,11 +508,11 @@ const STEPS = [
           layer.querySelectorAll(".focus").forEach((n) => { n.classList.remove("focus"); n.setAttribute("r", 19); });
           e.target.classList.add("focus");
           e.target.setAttribute("r", 32);
-          zoom = { box: around(x, y), title: `CONFIANZA ${c.toFixed(2)}` };
+          zoom = { box: around(x, y), title: `CONFIANZA ${confidence(c)}` };
           loupe();
         };
         setStats([["Puntos aceptados", fmt(D.deteccion.centros.filter((c) => c[2] >= thr).length), "damage"],
-          ["Marcados a mano", fmt(D.deteccion.manual.length), "pink"]]);
+          [label, fmt(D.deteccion.referencia.length), "pink"]]);
         loupe();
       };
       drawPhoto();
@@ -520,13 +520,13 @@ const STEPS = [
       tag("CENTER-VOTING · RESNET18 + FPN", "left:2rem;top:2rem");
       redraw();
       controls.append(
-        slider("Umbral de confianza", { min: D.deteccion.umbral_minimo ?? 0.4, max: 0.99, step: 0.01, value: thr }, [(D.deteccion.umbral_minimo ?? 0.4).toFixed(2) + " · MÁS PUNTOS", "0.99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
-        toggle("Comparar con lo marcado a mano", false, (on) => {
-          manual = on;
-          if (on) man = drawManual(photo); else man?.remove();
+        slider("Umbral de confianza", { min: D.deteccion.umbral_minimo, max: 0.99, step: 0.01, value: thr }, [confidence(D.deteccion.umbral_minimo) + " · MÁS PUNTOS", "0,99 · MÁS SEGUROS"], (v) => { thr = v; redraw(); }),
+        toggle(D.deteccion.revisada ? "Comparar con marcas revisadas" : "Comparar con propuestas de IA sin revisar", false, (on) => {
+          compare = on;
+          if (on) reference = drawReference(photo); else reference?.remove();
           loupe();
         }),
-        html("div", { class: "legend" }, legendHtml([[css("--damage"), "Detectado por el modelo"], [css("--manual"), "Marcado a mano"]])));
+        html("div", { class: "legend" }, legendHtml([[css("--damage"), "Detectado por el modelo"], [css("--manual"), label]])));
     },
   },
   {
@@ -551,7 +551,7 @@ const STEPS = [
   {
     nav: "Fusión", kicker: "FUSIÓN 2D → 3D",
     title: "Del píxel a la torre",
-    lead: "Juntando la detección con la reconstrucción, cada daño de cada foto se ubica en un lugar exacto de la estructura.",
+    lead: "Proyectamos las detecciones sobre la torre y agrupamos las que llegan al mismo lugar desde distintas fotos.",
     hint: "Tocá un punto amarillo para ver de dónde viene en la foto",
     render() {
       const F = D.fusion, c = D.camaras.foto[0];
@@ -587,14 +587,14 @@ const STEPS = [
         if (!all) {
           howto = html("div", { class: "howto" }, [
             "Cada centro de la foto sale como un rayo desde la cámara.",
-            "Donde el rayo toca la nube de puntos, ahí está el daño.",
-            "Si otras fotos ven el mismo punto, el daño queda confirmado.",
+            "Si el rayo toca la nube, obtenemos una ubicación 3D.",
+            "Contamos cuántas fotos respaldan esa ubicación.",
           ].map((t, i) => `<div><b>0${i + 1}</b>${t}</div>`).join(""));
           hud.appendChild(howto);
         }
         legend = html("div", { class: "legend-box" }, legendHtml(all
-          ? [[css("--ok"), "Confirmado por 2 fotos o más"], [css("--damage"), "Visto en una sola foto"]]
-          : [[css("--damage"), "Daños de nuestra foto"], [css("--frustum"), "Cámara del dron"]]));
+          ? [[css("--ok"), "Visto en dos fotos o más"], [css("--damage"), "Visto en una sola foto"]]
+          : [[css("--damage"), "Detecciones de la foto"], [css("--frustum"), "Cámara del dron"]]));
         hud.appendChild(legend);
         inset.hidden = all;
         if (!all) inPhoto();
@@ -606,7 +606,7 @@ const STEPS = [
       b1.onclick = () => setView(false);
       b2.onclick = () => setView(true);
       const rows = [[`Centros detectados en ${T.fotos} fotos`, T.detecciones], ["Ubicados sobre la torre", T.ubicadas],
-        ["Daños distintos en 3D", T.danos], ["Confirmados por 2 fotos o más", T.confirmados]];
+        ["Ubicaciones en 3D", T.danos], ["En dos fotos o más", T.confirmados]];
       controls.append(seg,
         html("div", { class: "funnel" }, rows.map(([t, v], i) => `<div class="f ${i === 3 ? "last" : ""}">
           <div><span>${t}</span><b>${fmt(v)}</b></div>
@@ -622,18 +622,18 @@ const STEPS = [
     render() {
       const tiles = [[fmt(T.fotos_registradas), "FOTOS DE DRON"], [fmt(D.nube.puntos), "PUNTOS EN LA TORRE 3D"],
         [fmt(T.detecciones), "CENTROS DETECTADOS"], [fmt(T.ubicadas), "UBICADOS SOBRE LA TORRE"],
-        [fmt(T.danos), "DAÑOS DISTINTOS EN 3D", "amber"], [fmt(T.confirmados), "CONFIRMADOS POR VARIAS FOTOS", "blue"]];
+        [fmt(T.danos), "UBICACIONES EN 3D", "amber"], [fmt(T.confirmados), "EN DOS FOTOS O MÁS", "blue"]];
       cover.innerHTML = `
         <div class="result">
           <div class="result-copy">
             <p class="kicker">Resultado</p>
             <h1>De fotos sueltas a un <em>mapa</em> de la torre</h1>
-            <p class="intro">En lugar de revisar cientos de fotos a mano, mantenimiento recibe la torre en 3D con cada desprendimiento de pintura ubicado.</p>
+            <p class="intro">El mapa ayuda a elegir dónde revisar primero. En azul se ven las ubicaciones que el detector señaló desde dos o más fotos.</p>
             <dl class="tiles">${tiles.map(([v, t, c]) => `<div class="${c || ""}"><dt>${t}</dt><dd>${v}</dd></div>`).join("")}</dl>
           </div>
           <figure class="result-plate">
-            <img src="data/torre_danos.png" alt="Torre en 3D con todos los daños ubicados">
-            <figcaption class="legend">${legendHtml([[css("--ok"), "Confirmado por varias fotos"], [css("--damage"), "Visto en una sola foto"]])}</figcaption>
+            <img src="data/torre_danos.png" alt="Torre en 3D con las ubicaciones propuestas por el detector">
+            <figcaption class="legend">${legendHtml([[css("--ok"), "Visto en varias fotos"], [css("--damage"), "Visto en una sola foto"]])}</figcaption>
           </figure>
         </div>
         <footer class="result-footer">
