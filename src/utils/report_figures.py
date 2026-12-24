@@ -10,7 +10,7 @@ from matplotlib.patches import ConnectionPatch, Rectangle
 from PIL import Image
 
 from src.models.center_detection.center_voting_detector import _image_tensor
-from src.models.center_detection.voting import decode_votes, merge_votes
+from src.models.center_detection.voting import merge_votes
 
 VOTE_COLOR = "#f5b800"
 MAP_COLOR = "#1d4ed8"

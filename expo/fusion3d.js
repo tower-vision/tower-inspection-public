@@ -245,7 +245,16 @@
           const img = new Image();
           img.onload = () => res(img);
           img.onerror = () => res(null);
-          img.src = src;
+          if (!src.endsWith(".js")) {
+            img.src = src;
+            return;
+          }
+          // Cada atlas entrega su JPEG en el propio script, sin compartir estado entre fotos.
+          const atlas = document.createElement("script");
+          atlas.src = src;
+          atlas.onload = () => { img.src = atlas.image; atlas.remove(); };
+          atlas.onerror = () => { atlas.remove(); res(null); };
+          document.head.appendChild(atlas);
         }).then((img) => {
           if (!img || gl.isContextLost()) return null;
           // Pasar filas RGBA contiguas evita depender del formato interno del decodificador JPEG.

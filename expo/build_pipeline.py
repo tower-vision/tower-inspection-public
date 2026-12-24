@@ -15,10 +15,12 @@ local de T02.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import re
 import sys
 from concurrent.futures import ProcessPoolExecutor
+from io import BytesIO
 from multiprocessing import get_context
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -105,6 +107,13 @@ def save_sheet(tiles: list[Image.Image], path: Path) -> tuple[int, int]:
 ATLAS_GAP = 2                         # separación entre piezas de un atlas (evita que se mezclen al escalar)
 
 
+def jpeg_url(image: Image.Image, quality: int) -> str:
+    """WebGL necesita leer los píxeles incluso cuando se abre la demo desde file://."""
+    stream = BytesIO()
+    image.save(stream, "JPEG", quality=quality)
+    return "data:image/jpeg;base64," + base64.b64encode(stream.getvalue()).decode("ascii")
+
+
 def save_atlas(tiles: list[Image.Image], path: Path, cols: int) -> dict:
     """Junta varias imágenes del mismo grupo (prototipos, recortes, …) en un solo archivo.
 
@@ -120,8 +129,9 @@ def save_atlas(tiles: list[Image.Image], path: Path, cols: int) -> dict:
         x, y = (j % cols) * (cw + ATLAS_GAP), (j // cols) * (ch + ATLAS_GAP)
         atlas.paste(t.convert("RGB"), (x, y))
         rects.append([x, y, t.width, t.height])
-    if path.suffix == ".jpg":
-        atlas.save(path, quality=80)
+    if path.suffix == ".js":
+        # Cargar solo las vistas de la foto elegida al llegar a la fusión.
+        path.write_text(f'document.currentScript.image = "{jpeg_url(atlas, 80)}";\n', encoding="ascii")
     else:
         atlas.save(path, "WEBP", quality=82, method=6)
     return dict(src=path.name, size=[W, H], tiles=rects)
@@ -421,7 +431,6 @@ class FusionContext:
 
 def export_cloud(path: Path, scene) -> int:
     """Nube densa completa (torre y suelo) en el marco de la torre, como JS con base64."""
-    import base64
 
     import open3d as o3d
 
@@ -546,7 +555,7 @@ def fusion_stage(name: str, folder: Path, ctx: FusionContext) -> dict:
     fused = ctx.fg.apply_frame(ctx.frame, near[["X", "Y", "Z"]].to_numpy().mean(0)[None])[0]
     return dict(punto=[round(float(v), 4) for v in P], fusionado=[round(float(v), 4) for v in fused],
                 fotos=int(n_fotos), vistas=vistas, eps=FUS_EPS, rayo=ray_candidates(ctx, name, [own.x, own.y]),
-                atlas=save_atlas(thumbs, folder / "ronda.jpg", 4) if thumbs else None)
+                atlas=save_atlas(thumbs, folder / "ronda.js", 4) if thumbs else None)
 
 
 def prepare_geometry(
@@ -609,8 +618,8 @@ def main(n: int, segment: bool, cloud: bool = False) -> None:
                 w, h = im.size
                 im = im.convert("RGB")
                 im.thumbnail((WIDTH, WIDTH))
-                im.save(folder / f"{i:02d}.jpg", quality=86)
-            foto = dict(src=f"data/pipeline/{i:02d}.jpg", nombre=src.name, w=w, h=h,
+                photo_src = jpeg_url(im, 86)
+            foto = dict(src=photo_src, nombre=src.name, w=w, h=h,
                         detecciones=len(points), **facts(src))
             if segment:
                 sub = folder / f"{i:02d}"
@@ -678,7 +687,7 @@ def compact() -> None:
         foto["seg"]["atlas"] = dict(rgb=save_atlas(load(groups["rgb"]), folder / "rgb.webp", 1),
                                     protos=save_atlas(load(groups["protos"]), folder / "protos.webp", 8))
         foto["recortes"]["atlas"] = save_atlas(load(groups["recortes"]), folder / "recortes.webp", 6)
-        foto["fusion"]["atlas"] = save_atlas(load(groups["ronda"]), folder / "ronda.jpg", 4)
+        foto["fusion"]["atlas"] = save_atlas(load(groups["ronda"]), folder / "ronda.js", 4)
         for v in foto["fusion"]["vistas"]:
             v.pop("src", None)
         for ps in groups.values():

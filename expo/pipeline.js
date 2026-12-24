@@ -26,8 +26,9 @@ const cards = FOTOS.map((f, i) => {
   card.className = "card";
   card.setAttribute("aria-label", `Mostrar en el centro la foto ${i + 1} de ${FOTOS.length}`);
   card.innerHTML = `<span class="tab" style="left:${3 + (i % 4) * 22}%">${num(i)}</span>
-    <img src="${f.src}" alt="" decoding="async">`;
+    <img alt="" decoding="async">`;
   const img = card.querySelector("img");
+  img.src = f.src;
   if (img.complete) img.classList.add("ok");
   else img.onload = () => img.classList.add("ok");
   card.onclick = () => {

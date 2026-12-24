@@ -1,0 +1,33 @@
+name: Tower Vision
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Código, demo y documentación
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.12'
+      - name: Instalar dependencias de prueba
+        run: python -m pip install -r tests/requirements.txt
+      - name: Validar Python y JavaScript
+        run: |
+          ruff check --select F src scripts config expo tests
+          for file in expo/*.js expo/data/*.js expo/data/pipeline/*/ronda.js; do
+            node --check "$file"
+          done
+      - name: Probar sin GPU, pesos ni fotos privadas
+        run: python -m unittest discover -s tests -v

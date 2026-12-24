@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "Si usás Tower Vision en tu investigación, citá este trabajo."
+title: "Tower Vision — Mapeo 3D de pérdida de pintura en torres de telecomunicación"
+type: software
+authors:
+  - given-names: Agustín
+    family-names: Patruno Carranza
+    affiliation: Universidad de San Andrés
+  - given-names: Catalina
+    family-names: Hirsch
+    affiliation: Universidad de San Andrés
+  - given-names: Mathias
+    family-names: Kneipp
+    affiliation: Universidad de San Andrés
+repository-code: https://github.com/tower-vision/tower-inspection
+url: https://github.com/tower-vision/tower-inspection/blob/main/report/main.pdf
+keywords:
+  - computer vision
+  - drone inspection
+  - 3D reconstruction
+  - center voting
