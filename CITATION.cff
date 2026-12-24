@@ -12,8 +12,8 @@ authors:
   - given-names: Mathias
     family-names: Kneipp
     affiliation: Universidad de San Andrés
-repository-code: https://github.com/tower-vision/tower-inspection
-url: https://github.com/tower-vision/tower-inspection/blob/main/report/main.pdf
+repository-code: https://github.com/tower-vision/tower-inspection-public
+url: https://github.com/tower-vision/tower-inspection-public/blob/main/report/main.pdf
 keywords:
   - computer vision
   - drone inspection

@@ -47,7 +47,7 @@ La referencia 3D se construyó con anotaciones de imágenes. Solo 53 de las 167 
 
 ## Demo local
 
-1. [Descargá el proyecto en ZIP](https://github.com/tower-vision/tower-inspection/archive/refs/heads/main.zip) y descomprimilo.
+1. [Descargá el proyecto en ZIP](https://github.com/tower-vision/tower-inspection-public/archive/refs/heads/main.zip) y descomprimilo.
 2. Abrí **`expo/index.html`** en un navegador de escritorio con WebGL.
 3. Elegí **Empezar el recorrido** para seguir una detección hasta el mapa 3D. En **Realizar inferencia** podés elegir entre diez fotos y examinar los mapas de calor y los votos de la red.
 
@@ -57,8 +57,8 @@ La demo funciona sin conexión. Las predicciones ya están calculadas, así que 
 <summary>Ejecutar desde la terminal con Git y Python 3</summary>
 
 ```sh
-git clone --depth 1 https://github.com/tower-vision/tower-inspection.git
-cd tower-inspection
+git clone --depth 1 https://github.com/tower-vision/tower-inspection-public.git
+cd tower-inspection-public
 python3 -m http.server 8179 --bind 127.0.0.1 --directory expo
 ```
 

@@ -47,7 +47,7 @@ We derived the 3D reference from image annotations. Only 53 of the 167 test phot
 
 ## Local demo
 
-1. [Download the project ZIP](https://github.com/tower-vision/tower-inspection/archive/refs/heads/main.zip) and extract it.
+1. [Download the project ZIP](https://github.com/tower-vision/tower-inspection-public/archive/refs/heads/main.zip) and extract it.
 2. Open **`expo/index.html`** in a desktop browser with WebGL.
 3. Choose **Empezar el recorrido** to follow one detection through to the 3D map. Choose **Realizar inferencia** to inspect heatmaps and votes for ten flight photos.
 
@@ -57,8 +57,8 @@ The demo runs offline. Predictions are precomputed, so you can explore the resul
 <summary>Run from the terminal with Git and Python 3</summary>
 
 ```sh
-git clone --depth 1 https://github.com/tower-vision/tower-inspection.git
-cd tower-inspection
+git clone --depth 1 https://github.com/tower-vision/tower-inspection-public.git
+cd tower-inspection-public
 python3 -m http.server 8179 --bind 127.0.0.1 --directory expo
 ```
 
